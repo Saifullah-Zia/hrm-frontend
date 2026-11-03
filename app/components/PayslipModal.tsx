@@ -122,6 +122,10 @@ export default function PayslipModal({
                 <span className="text-gray-500">Absent Days:</span>
                 <span className="ml-2 font-medium text-gray-900">{payroll.absentDays || 0}</span>
               </div>
+              <div>
+                <span className="text-gray-500">Holidays (paid):</span>
+                <span className="ml-2 font-medium text-gray-900">{payroll.holidayDays || 0}</span>
+              </div>
             </div>
           </div>
 
@@ -165,6 +169,12 @@ export default function PayslipModal({
                   <div className="flex justify-between text-red-600">
                     <span className="text-gray-500">Absent Deduction:</span>
                     <span className="font-medium">- PKR {fmtMoney(absentDeduction)}</span>
+                  </div>
+                )}
+                {(payroll.manualDeduction || 0) > 0 && (
+                  <div className="flex justify-between text-red-600">
+                    <span className="text-gray-500">Other Deduction:</span>
+                    <span className="font-medium">- PKR {fmtMoney(payroll.manualDeduction || 0)}</span>
                   </div>
                 )}
               </div>

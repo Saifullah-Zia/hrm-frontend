@@ -18,6 +18,8 @@ export interface PayrollDTO {
   paidLeaveDays?: number;
   unpaidLeaveDays?: number;
   absentDays?: number;
+  /** Paid public holidays on weekdays (not part of working days) */
+  holidayDays?: number;
   totalAllowances?: number;
   totalBonuses?: number;
   totalDeductions?: number;
@@ -26,6 +28,12 @@ export interface PayrollDTO {
   taxDeduction?: number;
   unpaidLeaveDeduction?: number;
   absentDeduction?: number;
+  /** What the tax rules would charge; shown next to an HR override */
+  autoFbrTax?: number;
+  /** HR-set FBR tax; null/undefined means automatic */
+  fbrTaxOverride?: number | null;
+  manualDeduction?: number;
+  deductionNote?: string | null;
   grossSalary?: number;
   generatedBy?: number;
   generatedAt?: string;
@@ -46,7 +54,17 @@ export interface CreatePayrollPayload {
 export interface UpdatePayrollPayload {
   totalBonuses?: number;
   totalAllowances?: number;
-  deductions?: number;
+  manualDeduction?: number;
+  /** Set an HR override for the FBR tax amount */
+  fbrTaxOverride?: number;
+  /** true clears the override and returns to the automatic FBR tax */
+  useAutoFbrTax?: boolean;
+  presentDays?: number;
+  absentDays?: number;
+  unpaidLeaveDays?: number;
+  paidLeaveDays?: number;
+  lateDays?: number;
+  deductionNote?: string;
   status?: string;
 }
 

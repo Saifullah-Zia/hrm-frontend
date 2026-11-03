@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { payrollApi, PayrollPeriodDTO, PayrollDTO } from "@/services/payrollApi";
 import { useAuth } from "@/lib/useAuth";
-import EditPayrollModal from "./_components/EditPayrollModal";
+import EditPayrollModal from "@/app/components/EditPayrollModal";
 import PayslipModal from "@/app/components/PayslipModal";
 import { openPayslipPrintView } from "@/lib/payslipExport";
 import { exportPayrollCsv } from "@/lib/payrollCsvExport";
@@ -541,13 +541,15 @@ export default function SuperAdminPayrollReviewPage() {
                                     💳 Mark Paid
                                   </button>
                                 )}
-                                <button
-                                  onClick={() => setEditingPayroll(payroll)}
-                                  className="text-white/60 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] px-2.5 py-1 rounded-lg border border-white/[0.08] transition"
-                                  title="Edit Bonuses & Allowances"
-                                >
-                                  Edit / Bonus
-                                </button>
+                                {isDraft && (
+                                  <button
+                                    onClick={() => setEditingPayroll(payroll)}
+                                    className="text-white/60 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] px-2.5 py-1 rounded-lg border border-white/[0.08] transition"
+                                    title="Edit attendance, bonus, allowances and FBR tax"
+                                  >
+                                    Edit
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => handleViewPayslip(payroll)}
                                   className="text-white/60 hover:text-white"

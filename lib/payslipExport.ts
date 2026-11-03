@@ -70,6 +70,11 @@ export function openPayslipPrintView(p: PayrollDTO, employeeName: string) {
   }
 
   const fbrTaxDeduction = p.fbrTaxDeduction ?? p.taxDeduction ?? 0;
+  const absentDeduction = p.absentDeduction ?? (p.absentDays || 0) * (p.dailySalary || 0);
+  const unpaidLeaveDeduction = p.unpaidLeaveDeduction ?? (p.unpaidLeaveDays || 0) * (p.dailySalary || 0);
+  const otherDeduction = p.manualDeduction || 0;
+  const optionalRow = (label: string, amount: number) =>
+    amount > 0 ? `<tr class="row-deduction"><td>${label}</td><td class="num">${fmt(amount)}</td></tr>` : "";
 
   w.document.write(`<!DOCTYPE html>
 <html lang="en">
@@ -351,7 +356,10 @@ export function openPayslipPrintView(p: PayrollDTO, employeeName: string) {
       </thead>
       <tbody>
         <tr class="row-deduction"><td>Late deduction</td><td class="num">${fmt(lateDeduction)}</td></tr>
+        ${optionalRow(`Absent (${p.absentDays || 0} days)`, absentDeduction)}
+        ${optionalRow(`Unpaid leave (${p.unpaidLeaveDays || 0} days)`, unpaidLeaveDeduction)}
         <tr class="row-deduction"><td>FBR tax deduction</td><td class="num">${fmt(fbrTaxDeduction)}</td></tr>
+        ${optionalRow("Other deduction", otherDeduction)}
         <tr class="row-deduction" style="font-weight: 700;"><td>Total deductions</td><td class="num">${fmt(totalDed)}</td></tr>
       </tbody>
     </table>
