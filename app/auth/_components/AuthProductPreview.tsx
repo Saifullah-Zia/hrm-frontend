@@ -61,40 +61,42 @@ export default function AuthProductPreview() {
         ))}
       </div>
 
-      <h2 className={styles.previewHeading}>Attendance, leave and payroll in one place.</h2>
-      <p className={styles.previewText}>
-        Check in, request time off and download your payslip without chasing HR.
-      </p>
+      <div className={styles.previewContent}>
+        <h2 className={styles.previewHeading}>Attendance, leave and payroll in one place.</h2>
+        <p className={styles.previewText}>
+          Check in, request time off and download your payslip without chasing HR.
+        </p>
 
-      <div className={styles.board}>
-        <div className={styles.boardHead}>
-          Today at a glance
-          <span className={styles.sample}>Sample data</span>
-        </div>
+        <div className={styles.board}>
+          <div className={styles.boardHead}>
+            Today at a glance
+            <span className={styles.sample}>Sample data</span>
+          </div>
 
-        <div className={styles.tiles}>
-          {SAMPLE_TILES.map((tile) => (
-            <div key={tile.label} className={styles.tile}>
-              <span className={styles.tileLabel}>{tile.label}</span>
-              <strong className={styles.tileValue}>{tile.value}</strong>
-              <div className={styles.bar}>
-                <span className={styles.barFill} style={{ width: `${tile.percent}%` }} />
+          <div className={styles.tiles}>
+            {SAMPLE_TILES.map((tile) => (
+              <div key={tile.label} className={styles.tile}>
+                <span className={styles.tileLabel}>{tile.label}</span>
+                <strong className={styles.tileValue}>{tile.value}</strong>
+                <div className={styles.bar}>
+                  <span className={styles.barFill} style={{ width: `${tile.percent}%` }} />
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
 
-        <div className={styles.rows}>
-          {SAMPLE_ROWS.map((row) => (
-            <div key={row.name} className={styles.row}>
-              <span className={styles.avatar}>{row.initials}</span>
-              <span className={styles.rowName}>{row.name}</span>
-              <span className={styles.rowDetail}>{row.detail}</span>
-              <span className={`${styles.pill} ${row.waiting ? styles.pillWait : styles.pillOk}`}>
-                {row.status}
-              </span>
-            </div>
-          ))}
+          <div className={styles.rows}>
+            {SAMPLE_ROWS.map((row) => (
+              <div key={row.name} className={styles.row}>
+                <span className={styles.avatar}>{row.initials}</span>
+                <span className={styles.rowName}>{row.name}</span>
+                <span className={styles.rowDetail}>{row.detail}</span>
+                <span className={`${styles.pill} ${row.waiting ? styles.pillWait : styles.pillOk}`}>
+                  {row.status}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </aside>

@@ -11,6 +11,8 @@
   --link: #ff6fb1;
   --primary: #d6005f; /* white text on this passes AA contrast; the logo pink #fc0175 does not */
   --primary-hover: #bd0054;
+  --form-width: 400px;
+  --form-side: 44vw;
 
   display: flex;
   min-height: 100vh;
@@ -63,7 +65,7 @@
 
 .formBody {
   width: 100%;
-  max-width: 400px;
+  max-width: var(--form-width);
   margin: auto 0;
   padding: 36px 0;
 }
@@ -351,6 +353,12 @@
   display: none;
 }
 
+.previewContent {
+  position: relative;
+  width: 100%;
+  max-width: 700px;
+}
+
 .previewHeading {
   position: relative;
   max-width: 26ch;
@@ -386,8 +394,7 @@
   padding: 22px;
   background: #15162a;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-right: 0;
-  border-radius: 14px 0 0 14px;
+  border-radius: 14px;
   box-shadow: -20px 20px 60px rgba(0, 0, 0, 0.45);
 }
 
@@ -522,13 +529,16 @@
 }
 
 @media (min-width: 1024px) {
+  /* The logo, form and footer share one centred column, however wide the screen is. */
   .formSide {
-    flex: 0 0 44%;
-    width: 44%;
+    flex: 0 0 var(--form-side);
+    width: var(--form-side);
+    padding-inline: max(56px, calc((var(--form-side) - var(--form-width)) / 2));
     border-right: 1px solid var(--line);
   }
 
   .formBody {
+    max-width: none;
     margin: auto 0;
   }
 
@@ -542,9 +552,52 @@
     min-width: 0;
     height: 100vh;
     height: 100dvh;
-    padding: 48px 0 48px 48px;
+    align-items: center;
+    padding: 48px;
     overflow: hidden;
     background: linear-gradient(155deg, #1b1033 0%, #120d24 45%, #0d0e18 100%);
+  }
+}
+
+/* Large monitors: everything grows a little so the page does not look sparse. */
+@media (min-width: 1600px) {
+  .page {
+    --form-width: 440px;
+  }
+
+  .title {
+    font-size: 34px;
+  }
+
+  .lede {
+    font-size: 16px;
+  }
+
+  .label {
+    font-size: 14px;
+  }
+
+  .input,
+  :global(html.light) .input {
+    height: 50px;
+    font-size: 15.5px;
+  }
+
+  .submit {
+    height: 50px;
+    font-size: 15.5px;
+  }
+
+  .previewContent {
+    max-width: 800px;
+  }
+
+  .previewHeading {
+    font-size: 26px;
+  }
+
+  .previewText {
+    font-size: 16px;
   }
 }
 
