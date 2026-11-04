@@ -1,34 +1,126 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { Camera, Check, Eye, EyeOff, KeyRound, ShieldCheck, UserRound } from "lucide-react";
 import { useAuthStore } from "@/store/authStore";
 import apiClient from "@/lib/apiClient";
 import { Toast } from "@/app/components/Toast";
 import { employeeProfileApi } from "@/services/employeeProfileApi";
-import { getAvatarUrl } from "@/lib/avatarUrl";
+import { loginUser } from "@/services/authService";
+import { getAvatarUrl, getUserInitials } from "@/lib/avatarUrl";
+import { getApiErrorMessage } from "@/lib/getApiErrorMessage";
+import { getPasswordStrength, strengthBarColor, strengthTextColor } from "@/lib/passwordStrength";
 
 type ToastState = { message: string; type: "success" | "error" | "info" } | null;
 
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const ROLE_LABELS: Record<string, string> = {
+  SUPERADMIN: "Super Admin",
+  ADMIN: "Admin",
+  EMPLOYEE: "Employee",
+};
+
+const INPUT_CLASS =
+  "w-full h-11 px-3.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.1] text-white/90 placeholder:text-white/30 outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition-colors";
+const PRIMARY_BUTTON_CLASS =
+  "h-10 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors";
+
+function Section({
+  icon,
+  title,
+  description,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-4 lg:gap-8">
+      <div className="flex gap-3">
+        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-300">
+          {icon}
+        </span>
+        <div>
+          <h2 className="text-[15px] font-semibold text-white/90">{title}</h2>
+          <p className="mt-1 text-[13px] leading-relaxed text-white/50">{description}</p>
+        </div>
+      </div>
+      <div className="min-w-0 bg-[#13151e] border border-white/[0.06] rounded-2xl">{children}</div>
+    </section>
+  );
+}
+
+function Field({ id, label, hint, children }: { id: string; label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-white/70">
+        {label}
+      </label>
+      {children}
+      {hint}
+    </div>
+  );
+}
+
+function PasswordInput({
+  id,
+  value,
+  autoComplete,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  autoComplete: string;
+  onChange: (value: string) => void;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type={visible ? "text" : "password"}
+        required
+        autoComplete={autoComplete}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${INPUT_CLASS} pr-11`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? "Hide password" : "Show password"}
+        aria-pressed={visible}
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 grid h-8 w-8 place-items-center rounded-lg text-white/40 hover:text-white/80 transition-colors"
+      >
+        {visible ? <EyeOff size={17} /> : <Eye size={17} />}
+      </button>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
-  const { user, updateProfileState, updateAvatarState } = useAuthStore();
+  const { user, setToken, updateProfileState, updateAvatarState } = useAuthStore();
   const userId = user?.userId;
 
-  // Profile Form States
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [profileLoading, setProfileLoading] = useState(false);
-  const [avatarUploading, setAvatarUploading] = useState(false);
 
-  // Password Form States
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordLoading, setPasswordLoading] = useState(false);
 
-  // General Toast State
   const [toast, setToast] = useState<ToastState>(null);
 
-  // Initialize values from auth store
   useEffect(() => {
     if (user) {
       setName(user.username || "");
@@ -36,14 +128,35 @@ export default function SettingsPage() {
     }
   }, [user]);
 
-  // Hide toast automatically
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  const handleUpdateProfile = async (e: React.FormEvent) => {
+  // The login response has no photo, so it is read from the profile.
+  useEffect(() => {
+    if (!userId) return;
+    employeeProfileApi
+      .getMe()
+      .then((me) => {
+        if (me?.profilePicture) updateAvatarState(me.profilePicture);
+      })
+      .catch(() => {});
+  }, [userId, updateAvatarState]);
+
+  const avatarUrl = getAvatarUrl(user?.profilePicture);
+
+  const profileChanged =
+    name.trim() !== (user?.username ?? "") || email.trim().toLowerCase() !== (user?.email ?? "").toLowerCase();
+
+  const strength = getPasswordStrength(newPassword);
+  const passwordTooShort = newPassword.length > 0 && newPassword.length < MIN_PASSWORD_LENGTH;
+  const passwordsDiffer = confirmPassword.length > 0 && newPassword !== confirmPassword;
+  const passwordReady =
+    oldPassword.length > 0 && newPassword.length >= MIN_PASSWORD_LENGTH && newPassword === confirmPassword;
+
+  const handleUpdateProfile = async (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !email.trim()) {
       setToast({ message: "Name and email are required.", type: "error" });
@@ -56,72 +169,66 @@ export default function SettingsPage() {
         name: name.trim(),
         email: email.trim(),
       });
-
-      // Update state in Zustant store
       updateProfileState(res.data.name, res.data.email);
-      setToast({ message: "Profile updated successfully!", type: "success" });
-    } catch (err: any) {
-      const errMsg = err.response?.data?.message || err.message || "Failed to update profile.";
-      setToast({ message: errMsg, type: "error" });
+      setToast({ message: "Your details have been saved.", type: "success" });
+    } catch (err: unknown) {
+      setToast({ message: getApiErrorMessage(err, "Could not save your details."), type: "error" });
     } finally {
       setProfileLoading(false);
     }
   };
 
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setToast({ message: "File size exceeds 5MB limit.", type: "error" });
+    if (!AVATAR_TYPES.includes(file.type)) {
+      setToast({ message: "Please choose a JPG, PNG or WEBP image.", type: "error" });
       return;
     }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setToast({ message: "The image must be 5MB or smaller.", type: "error" });
+      return;
+    }
+
     setAvatarUploading(true);
     try {
       const updated = await employeeProfileApi.uploadAvatar(file);
       if (updated.profilePicture) {
         updateAvatarState(updated.profilePicture);
-        setToast({ message: "Profile picture updated successfully!", type: "success" });
+        setToast({ message: "Your photo has been updated.", type: "success" });
       }
-    } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || "Failed to upload avatar.";
-      setToast({ message: msg, type: "error" });
+    } catch (err: unknown) {
+      setToast({ message: getApiErrorMessage(err, "Could not upload your photo."), type: "error" });
     } finally {
       setAvatarUploading(false);
-      e.target.value = "";
     }
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
+  const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (!oldPassword || !newPassword || !confirmPassword) {
-      setToast({ message: "All password fields are required.", type: "error" });
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setToast({ message: "New passwords do not match.", type: "error" });
-      return;
-    }
-
-    if (newPassword.length < 6) {
-      setToast({ message: "Password must be at least 6 characters long.", type: "error" });
-      return;
-    }
+    if (!passwordReady) return;
 
     setPasswordLoading(true);
     try {
-      await apiClient.put(`/api/users/${userId}/change-password`, {
-        oldPassword,
-        newPassword,
+      await apiClient.put(`/api/users/${userId}/change-password`, { oldPassword, newPassword });
+
+      // Changing a password cancels every existing login, so this device signs in again straight away.
+      const session = await loginUser({ email: user?.email ?? "", password: newPassword });
+      setToken(session.token, {
+        userId: session.userId,
+        email: session.email,
+        name: session.name,
+        role: session.role,
+        profilePicture: user?.profilePicture,
       });
 
-      setToast({ message: "Password changed successfully!", type: "success" });
       setOldPassword("");
       setNewPassword("");
       setConfirmPassword("");
-    } catch (err: any) {
-      const errMsg = err.response?.data?.message || err.message || "Failed to change password.";
-      setToast({ message: errMsg, type: "error" });
+      setToast({ message: "Password changed. Other devices have been signed out.", type: "success" });
+    } catch (err: unknown) {
+      setToast({ message: getApiErrorMessage(err, "Could not change your password."), type: "error" });
     } finally {
       setPasswordLoading(false);
     }
@@ -135,165 +242,201 @@ export default function SettingsPage() {
     );
   }
 
+  const roleLabel = ROLE_LABELS[user?.role ?? ""] ?? "User";
+
   return (
-    <div className="space-y-8 max-w-4xl">
-      {/* Toast */}
-      {toast && (
-        <Toast
-          message={toast.message}
-          type={toast.type}
-          onClose={() => setToast(null)}
-        />
-      )}
+    <div className="max-w-5xl space-y-8">
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
-      {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-white/90 tracking-tight">Settings</h1>
-        <p className="text-white/40 text-sm mt-1">Manage your account credentials and personal preferences</p>
+        <h1 className="text-2xl font-bold tracking-tight text-white/90">Settings</h1>
+        <p className="mt-1 text-sm text-white/50">Manage your personal details and how you sign in.</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Personal Settings Card */}
-        <div className="bg-[#13151e] border border-white/[0.06] rounded-2xl p-6 flex flex-col justify-between">
-          <form onSubmit={handleUpdateProfile} className="space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-white/80">Personal Information</h2>
-              <p className="text-white/35 text-xs mt-0.5">Update your display name, email, and photo</p>
-            </div>
+      {/* Account summary */}
+      <div className="flex flex-col gap-4 rounded-2xl border border-white/[0.06] bg-[#13151e] p-5 sm:flex-row sm:items-center sm:gap-5">
+        <div className="relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-full border border-white/10 bg-indigo-500/15">
+          {avatarUrl && avatarUrl !== failedAvatarUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={avatarUrl}
+              alt={`${user?.username ?? "Your"} profile photo`}
+              className="h-full w-full object-cover"
+              onError={() => setFailedAvatarUrl(avatarUrl)}
+            />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center text-xl font-semibold text-indigo-300">
+              {getUserInitials(user?.username)}
+            </span>
+          )}
+          {avatarUploading && (
+            <span className="absolute inset-0 flex items-center justify-center bg-black/70">
+              <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/25 border-t-white" />
+            </span>
+          )}
+        </div>
 
-            {/* Avatar upload section */}
-            <div className="flex items-center gap-4 py-2 border-b border-white/[0.06]">
-              <div className="relative group cursor-pointer" onClick={() => document.getElementById("settings-avatar-input")?.click()}>
-                <div className="w-16 h-16 rounded-full bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center overflow-hidden relative shadow-md">
-                  {getAvatarUrl(user?.profilePicture) ? (
-                    <img
-                      src={getAvatarUrl(user?.profilePicture)}
-                      alt={user?.username ?? "Avatar"}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-xl font-bold text-indigo-300">
-                      {user?.username?.[0]?.toUpperCase() ?? "U"}
-                    </span>
-                  )}
-                  {avatarUploading && (
-                    <div className="absolute inset-0 bg-black/70 flex items-center justify-center">
-                      <div className="w-4 h-4 border-2 border-white/20 border-t-indigo-500 rounded-full animate-spin" />
-                    </div>
-                  )}
-                </div>
-              </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate text-base font-semibold text-white/90">{user?.username}</p>
+            <span className="rounded-full border border-indigo-500/25 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-medium text-indigo-300">
+              {roleLabel}
+            </span>
+          </div>
+          <p className="mt-0.5 truncate text-sm text-white/50">{user?.email}</p>
+        </div>
+
+        <div className="sm:text-right">
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            aria-label="Choose a profile photo"
+            onChange={handleAvatarUpload}
+          />
+          <button
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            disabled={avatarUploading}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.03] px-4 text-sm font-medium text-white/80 transition-colors hover:bg-white/[0.07] disabled:opacity-50"
+          >
+            <Camera size={16} />
+            {avatarUploading ? "Uploading..." : "Change photo"}
+          </button>
+          <p className="mt-1.5 text-xs text-white/40">JPG, PNG or WEBP, up to 5MB</p>
+        </div>
+      </div>
+
+      <Section
+        icon={<UserRound size={18} />}
+        title="Personal information"
+        description="Your name appears across the HRM, including on your payslips. Sign-in codes are sent to this email."
+      >
+        <form onSubmit={handleUpdateProfile}>
+          <div className="grid grid-cols-1 gap-5 p-5 sm:p-6 md:grid-cols-2">
+            <Field id="settings-name" label="Full name">
               <input
-                id="settings-avatar-input"
-                type="file"
-                accept="image/png, image/jpeg, image/webp"
-                className="hidden"
-                onChange={handleAvatarUpload}
+                id="settings-name"
+                type="text"
+                required
+                autoComplete="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className={INPUT_CLASS}
               />
-              <div>
-                <button
-                  type="button"
-                  onClick={() => document.getElementById("settings-avatar-input")?.click()}
-                  disabled={avatarUploading}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-medium transition-colors disabled:opacity-50"
-                >
-                  {avatarUploading ? "Uploading..." : "Change Avatar"}
-                </button>
-                <p className="text-white/30 text-[11px] mt-1">JPG, PNG, WEBP up to 5MB</p>
-              </div>
-            </div>
-
-            <div className="space-y-3.5">
-              <div>
-                <label className="text-xs font-medium text-white/40 uppercase tracking-wider block mb-1.5">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full px-4 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 transition-colors"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-white/40 uppercase tracking-wider block mb-1.5">Email Address</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-4 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 transition-colors"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2">
+            </Field>
+            <Field id="settings-email" label="Email address">
+              <input
+                id="settings-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </Field>
+          </div>
+          <div className="flex items-center justify-end gap-3 border-t border-white/[0.06] px-5 py-4 sm:px-6">
+            {profileChanged && (
               <button
-                type="submit"
-                disabled={profileLoading}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium transition-colors"
+                type="button"
+                onClick={() => {
+                  setName(user?.username ?? "");
+                  setEmail(user?.email ?? "");
+                }}
+                className="h-10 px-3 text-sm font-medium text-white/50 transition-colors hover:text-white/80"
               >
-                {profileLoading ? "Updating..." : "Save Changes"}
+                Cancel
               </button>
-            </div>
-          </form>
-        </div>
+            )}
+            <button type="submit" disabled={profileLoading || !profileChanged} className={PRIMARY_BUTTON_CLASS}>
+              {profileLoading ? "Saving..." : "Save changes"}
+            </button>
+          </div>
+        </form>
+      </Section>
 
-        {/* Change Password Card */}
-        <div className="bg-[#13151e] border border-white/[0.06] rounded-2xl p-6 flex flex-col justify-between">
-          <form onSubmit={handleChangePassword} className="space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-white/80">Security Settings</h2>
-              <p className="text-white/35 text-xs mt-0.5">Update your account login password</p>
-            </div>
-
-            <div className="space-y-3.5">
-              <div>
-                <label className="text-xs font-medium text-white/40 uppercase tracking-wider block mb-1.5">Current Password</label>
-                <input
-                  type="password"
-                  required
+      <Section
+        icon={<KeyRound size={18} />}
+        title="Password"
+        description="Use at least 8 characters that you don't use anywhere else."
+      >
+        <form onSubmit={handleChangePassword}>
+          <div className="space-y-5 p-5 sm:p-6">
+            <div className="md:w-1/2 md:pr-2.5">
+              <Field id="settings-current-password" label="Current password">
+                <PasswordInput
+                  id="settings-current-password"
+                  autoComplete="current-password"
                   value={oldPassword}
-                  onChange={(e) => setOldPassword(e.target.value)}
-                  className="w-full px-4 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 transition-colors"
+                  onChange={setOldPassword}
                 />
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-white/40 uppercase tracking-wider block mb-1.5">New Password</label>
-                <input
-                  type="password"
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-4 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 transition-colors"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-white/40 uppercase tracking-wider block mb-1.5">Confirm New Password</label>
-                <input
-                  type="password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full px-4 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 transition-colors"
-                />
-              </div>
+              </Field>
             </div>
 
-            <div className="flex justify-end pt-2">
-              <button
-                type="submit"
-                disabled={passwordLoading}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium transition-colors"
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <Field
+                id="settings-new-password"
+                label="New password"
+                hint={
+                  newPassword.length > 0 && (
+                    <div className="mt-2">
+                      <div className="h-1 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${strengthBarColor(strength.label)}`}
+                          style={{ width: `${strength.percent}%` }}
+                        />
+                      </div>
+                      <p className={`mt-1.5 text-xs font-medium ${passwordTooShort ? "text-rose-400" : strengthTextColor(strength.label)}`}>
+                        {passwordTooShort ? `At least ${MIN_PASSWORD_LENGTH} characters needed` : `Strength: ${strength.label}`}
+                      </p>
+                    </div>
+                  )
+                }
               >
-                {passwordLoading ? "Updating..." : "Update Password"}
-              </button>
+                <PasswordInput
+                  id="settings-new-password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={setNewPassword}
+                />
+              </Field>
+
+              <Field
+                id="settings-confirm-password"
+                label="Confirm new password"
+                hint={
+                  confirmPassword.length > 0 && (
+                    <p className={`mt-2 flex items-center gap-1.5 text-xs font-medium ${passwordsDiffer ? "text-rose-400" : "text-emerald-400"}`}>
+                      {!passwordsDiffer && <Check size={14} />}
+                      {passwordsDiffer ? "Passwords don't match" : "Passwords match"}
+                    </p>
+                  )
+                }
+              >
+                <PasswordInput
+                  id="settings-confirm-password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={setConfirmPassword}
+                />
+              </Field>
             </div>
-          </form>
-        </div>
-      </div>
+          </div>
+
+          <div className="flex flex-col gap-3 border-t border-white/[0.06] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="flex items-center gap-2 text-xs text-white/45">
+              <ShieldCheck size={15} className="shrink-0" />
+              You stay signed in here. Other devices are signed out.
+            </p>
+            <button type="submit" disabled={passwordLoading || !passwordReady} className={`${PRIMARY_BUTTON_CLASS} shrink-0`}>
+              {passwordLoading ? "Updating..." : "Update password"}
+            </button>
+          </div>
+        </form>
+      </Section>
     </div>
   );
 }
