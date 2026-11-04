@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { forgotPassword } from "@/services/authService";
 import { getApiErrorMessage } from "@/lib/getApiErrorMessage";
+import AuthShell, { AuthMessage } from "../_components/AuthShell";
+import styles from "../_components/AuthCard.module.css";
 
 export default function ForgotPasswordPage() {
   const router = useRouter();
@@ -29,62 +31,50 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0f1117] flex items-center justify-center p-4 relative overflow-hidden">
-      <div className="absolute top-1/4 right-1/4 w-80 h-80 bg-indigo-600/10 rounded-full blur-[100px] pointer-events-none" />
-      <div className="relative w-full max-w-md bg-[#16181f] border border-white/[0.07] rounded-2xl p-8 shadow-2xl">
-        <h1 className="text-xl font-bold text-white/90">Forgot password</h1>
-        <p className="text-white/45 text-sm mt-2">
-          We&apos;ll email you a one-time code to reset your password.
-        </p>
+    <AuthShell>
+      <h1 className={styles.title}>Forgot your password?</h1>
+      <p className={styles.lede}>We&apos;ll email you a one-time code to reset it.</p>
 
-        <form onSubmit={onSubmit} className="mt-6 space-y-4">
-          <div className="flex flex-col gap-1.5">
-            <label className="text-white/50 text-xs font-medium">Email</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="bg-[#1e2029] border border-white/10 rounded-xl px-4 py-3 text-white/90 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30"
-              autoComplete="email"
-              suppressHydrationWarning
-            />
-          </div>
+      <form onSubmit={onSubmit}>
+        <div className={styles.field}>
+          <label className={`${styles.label} ${styles.labelRow}`} htmlFor="forgot-email">
+            Work email
+          </label>
+          <input
+            id="forgot-email"
+            className={styles.input}
+            type="email"
+            required
+            placeholder="name@company.com"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
 
-          {error && (
-            <div className="text-red-400 text-sm bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3">{error}</div>
-          )}
-          {success && (
-            <div className="text-emerald-400 text-sm bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-4 py-3">
-              {success}
-            </div>
-          )}
+        {error && <AuthMessage kind="error">{error}</AuthMessage>}
+        {success && <AuthMessage kind="success">{success}</AuthMessage>}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-semibold text-sm rounded-xl transition-all"
-          >
-            {loading ? "Sending…" : "Send reset code"}
-          </button>
-        </form>
+        <button type="submit" className={styles.submit} disabled={loading}>
+          {loading ? <span className={styles.spinner} aria-label="Sending code" /> : success ? "Send a new code" : "Send reset code"}
+        </button>
+      </form>
 
-        {success && (
-          <button
-            type="button"
-            onClick={() => router.push(`/auth/reset-password?email=${encodeURIComponent(email.trim())}`)}
-            className="mt-4 w-full py-3 border border-white/15 rounded-xl text-white/90 text-sm font-medium hover:bg-white/5 transition-colors"
-          >
-            Enter new password
-          </button>
-        )}
+      {success && (
+        <button
+          type="button"
+          className={styles.secondary}
+          onClick={() => router.push(`/auth/reset-password?email=${encodeURIComponent(email.trim())}`)}
+        >
+          I have my code
+        </button>
+      )}
 
-        <p className="text-center text-white/40 text-sm mt-6">
-          <Link href="/auth/login" className="text-indigo-400 font-medium hover:text-indigo-300">
-            Back to sign in
-          </Link>
-        </p>
-      </div>
-    </div>
+      <p className={styles.swap}>
+        <Link href="/auth/login" className={styles.textLink}>
+          Back to sign in
+        </Link>
+      </p>
+    </AuthShell>
   );
 }

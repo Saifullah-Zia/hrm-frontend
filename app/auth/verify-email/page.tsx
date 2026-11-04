@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { resendVerificationOtp, verifyEmail } from "@/services/authService";
 import { getApiErrorMessage } from "@/lib/getApiErrorMessage";
+import AuthShell, { AuthLoading, AuthMessage } from "../_components/AuthShell";
+import styles from "../_components/AuthCard.module.css";
 
 function VerifyEmailForm() {
   const router = useRouter();
@@ -62,88 +64,71 @@ function VerifyEmailForm() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0f1117] flex items-center justify-center p-4 relative overflow-hidden">
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-indigo-600/10 rounded-full blur-[100px] pointer-events-none" />
-      <div className="relative w-full max-w-md bg-[#16181f] border border-white/[0.07] rounded-2xl p-8 shadow-2xl">
-        <h1 className="text-xl font-bold text-white/90">Verify your email</h1>
-        <p className="text-white/45 text-sm mt-2">
-          Enter the 6-digit code we sent to your inbox. You must verify before you can sign in.
-        </p>
+    <AuthShell>
+      <h1 className={styles.title}>Verify your email</h1>
+      <p className={styles.lede}>Enter the 6-digit code we sent to your inbox. You need to do this before you can sign in.</p>
 
-        <form onSubmit={onVerify} className="mt-6 space-y-4">
-          <div className="flex flex-col gap-1.5">
-            <label className="text-white/50 text-xs font-medium">Email</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="bg-[#1e2029] border border-white/10 rounded-xl px-4 py-3 text-white/90 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30"
-              autoComplete="email"
-              suppressHydrationWarning
-            />
+      <form onSubmit={onVerify}>
+        <div className={styles.field}>
+          <label className={`${styles.label} ${styles.labelRow}`} htmlFor="verify-email">
+            Work email
+          </label>
+          <input
+            id="verify-email"
+            className={styles.input}
+            type="email"
+            required
+            placeholder="name@company.com"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
+
+        <div className={styles.field}>
+          <div className={styles.labelRow}>
+            <label className={styles.label} htmlFor="verify-code">
+              Verification code
+            </label>
+            <button type="button" className={styles.textLink} onClick={onResend} disabled={resendLoading}>
+              {resendLoading ? "Sending…" : "Resend code"}
+            </button>
           </div>
-          <div className="flex flex-col gap-1.5">
-            <label className="text-white/50 text-xs font-medium">Verification code</label>
-            <input
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              maxLength={8}
-              required
-              value={otp}
-              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
-              placeholder="000000"
-              className="bg-[#1e2029] border border-white/10 rounded-xl px-4 py-3 text-white/90 text-sm tracking-widest outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30"
-            />
-          </div>
+          <input
+            id="verify-code"
+            className={`${styles.input} ${styles.codeInput}`}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={8}
+            required
+            placeholder="000000"
+            autoComplete="one-time-code"
+            value={otp}
+            onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+          />
+        </div>
 
-          {error && (
-            <div className="text-red-400 text-sm bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3">{error}</div>
-          )}
-          {info && (
-            <div className="text-emerald-400 text-sm bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-4 py-3">
-              {info}
-            </div>
-          )}
+        {error && <AuthMessage kind="error">{error}</AuthMessage>}
+        {info && <AuthMessage kind="success">{info}</AuthMessage>}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-semibold text-sm rounded-xl transition-all"
-          >
-            {loading ? "Verifying…" : "Verify & continue"}
-          </button>
-        </form>
-
-        <button
-          type="button"
-          onClick={onResend}
-          disabled={resendLoading}
-          className="mt-4 w-full text-sm text-indigo-400 hover:text-indigo-300 disabled:opacity-50"
-        >
-          {resendLoading ? "Sending…" : "Resend code"}
+        <button type="submit" className={styles.submit} disabled={loading}>
+          {loading ? <span className={styles.spinner} aria-label="Verifying" /> : "Verify and continue"}
         </button>
+      </form>
 
-        <p className="text-center text-white/40 text-sm mt-6">
-          <Link href="/auth/login" className="text-indigo-400 font-medium hover:text-indigo-300">
-            Back to sign in
-          </Link>
-        </p>
-      </div>
-    </div>
+      <p className={styles.swap}>
+        <Link href="/auth/login" className={styles.textLink}>
+          Back to sign in
+        </Link>
+      </p>
+    </AuthShell>
   );
 }
 
 export default function VerifyEmailPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-[#0f1117] flex items-center justify-center text-white/50 text-sm">
-          Loading…
-        </div>
-      }
-    >
+    <Suspense fallback={<AuthLoading />}>
       <VerifyEmailForm />
     </Suspense>
   );

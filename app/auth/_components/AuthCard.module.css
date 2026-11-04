@@ -203,6 +203,35 @@
   cursor: wait;
 }
 
+.codeInput {
+  letter-spacing: 0.25em;
+  font-variant-numeric: tabular-nums;
+}
+
+.secondary {
+  display: block;
+  width: 100%;
+  height: 46px;
+  margin-top: 12px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  font-size: 14.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.secondary:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.textLink:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.secondary:focus-visible,
 .toggle:focus-visible,
 .textLink:focus-visible,
 .submit:focus-visible,
