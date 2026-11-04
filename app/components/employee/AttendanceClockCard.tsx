@@ -66,8 +66,8 @@ export default function AttendanceClockCard({ userId }: Props) {
 
   /* ── fetch today's attendance record for this user ── */
   const { data: allRecords, isLoading } = useQuery({
-    queryKey: ["employee-attendance", userId],
-    queryFn: () => attendanceApi.getByUserId(userId),
+    queryKey: ["employee-attendance", userId, "recent"],
+    queryFn: () => attendanceApi.getRecentByUserId(userId),
     enabled: typeof userId === "number",
     // Biometric-device checkouts happen outside the browser (no mutation to
     // invalidate the cache), so poll in the background to pick up checkouts

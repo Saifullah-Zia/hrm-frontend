@@ -11,6 +11,7 @@ export default function PayrollPoliciesPage() {
   const [policies, setPolicies] = useState<PayrollPolicyDTO[]>([]);
   const [activePolicy, setActivePolicy] = useState<PayrollPolicyDTO | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<PayrollPolicyDTO | null>(null);
@@ -113,19 +114,30 @@ export default function PayrollPoliciesPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       await payrollApi.createPayrollPolicy({ ...buildPayload(), isActive: true });
       setShowCreateModal(false); resetForm(); loadPolicies(); loadActivePolicy();
-    } catch (error) { console.error("Failed to create payroll policy:", error); }
+    } catch (error) {
+      console.error("Failed to create payroll policy:", error);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPolicy) return;
+    if (!editingPolicy || saving) return;
+    setSaving(true);
     try {
       await payrollApi.updatePayrollPolicy(editingPolicy.id, { ...buildPayload(), isActive: editingPolicy.isActive !== false });
       setShowEditModal(false); setEditingPolicy(null); loadPolicies(); loadActivePolicy();
-    } catch (error) { console.error("Failed to update payroll policy:", error); }
+    } catch (error) {
+      console.error("Failed to update payroll policy:", error);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleActivate = async (policyId: number) => {
@@ -419,7 +431,7 @@ export default function PayrollPoliciesPage() {
                 >
                   Cancel
                 </button>
-                <button type="submit" className="px-4 py-2 text-sm font-semibold bg-indigo-600 text-white rounded-xl hover:bg-indigo-500">
+                <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-semibold bg-indigo-600 text-white rounded-xl hover:bg-indigo-500 disabled:opacity-50">
                   {showEditModal ? "Save Changes" : "Create Policy"}
                 </button>
               </div>

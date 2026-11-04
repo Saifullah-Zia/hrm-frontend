@@ -92,6 +92,8 @@ interface WeekBucket { label: string; dateRange: string; attended: number; absen
 
 /* ─── component ──────────────────────────────────────────────────────────────── */
 
+const DEFAULT_RANGE_DAYS = 90;
+
 export default function AttendanceOverviewPage() {
   const { user } = useAuthStore();
 
@@ -194,16 +196,42 @@ export default function AttendanceOverviewPage() {
   useEffect(() => {
   }, [toast]);
 
+  /* ── Load only the dates on screen: at least 90 days, wider when an older month or filter is chosen ── */
+  const { rangeStart, rangeEnd } = useMemo(() => {
+    const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const today = new Date();
+    const [y, m] = month.split("-").map(Number);
+    const starts = [iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() - DEFAULT_RANGE_DAYS)), `${month}-01`];
+    const ends = [iso(today), iso(new Date(y, m, 0))];
+    if (startDate) starts.push(startDate);
+    if (endDate) ends.push(endDate);
+    return { rangeStart: starts.sort()[0], rangeEnd: ends.sort()[ends.length - 1] };
+  }, [month, startDate, endDate]);
+
   const fetchAllAndUsers = useCallback(async () => {
     try {
       const [att, usr] = await Promise.all([
-        attendanceApi.getAll(),
+        attendanceApi.getRange(rangeStart, rangeEnd),
         apiClient.get<SystemUser[]>("/api/users").then(r => Array.isArray(r.data) ? r.data : []),
       ]);
       setRecords(att);
       setUsers(usr);
     } catch {
-      setToast({ message: "Failed to load overall stats", type: "error" });
+      setToast({ message: "Failed to load attendance", type: "error" });
+    }
+  }, [rangeStart, rangeEnd]);
+
+  /* ── Background refresh: only the last two days change, so only those are fetched ── */
+  const refreshRecentDays = useCallback(async () => {
+    try {
+      const now = new Date();
+      const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+      const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const recent = await attendanceApi.getRange(iso(yesterday), iso(now));
+      const recentIds = new Set(recent.map(r => r.id));
+      setRecords(prev => [...prev.filter(r => !recentIds.has(r.id)), ...recent]);
+    } catch {
+      // The next poll tries again.
     }
   }, []);
 
@@ -221,7 +249,7 @@ export default function AttendanceOverviewPage() {
   }, [fetchAllAndUsers]);
 
   /* ── Auto-poll every 60 s so check-outs appear without page reload ── */
-  useVisibleInterval(fetchAllAndUsers, 60_000);
+  useVisibleInterval(refreshRecentDays, 60_000);
 
   // Reset page to 0 when filters change to avoid empty pages
   useEffect(() => {
@@ -241,7 +269,7 @@ export default function AttendanceOverviewPage() {
     [users]
   );
 
-  /* ── overall stats (all records) ── */
+  /* ── overall stats (loaded date range) ── */
   const stats = useMemo(() => {
     const total   = records.length;
     const present = records.filter(r => r.status === "PRESENT").length;

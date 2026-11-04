@@ -20,7 +20,7 @@ function OnlineNowCard() {
   const load = () => { presenceApi.getOnline().then(setData).catch(() => {}); };
 
   useEffect(() => { load(); }, []);
-  useVisibleInterval(load, 30_000);
+  useVisibleInterval(load, 60_000);
 
   return (
     <div className="bg-[#13151e] border border-white/[0.06] rounded-2xl p-5 sm:col-span-2 lg:col-span-3">

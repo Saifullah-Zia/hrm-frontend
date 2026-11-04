@@ -1,5 +1,6 @@
 "use client";
 
+import { getApiErrorMessage } from "@/lib/getApiErrorMessage";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { payrollApi, PayrollPeriodDTO } from "@/services/payrollApi";
@@ -23,6 +24,8 @@ export default function PayrollPeriodsPage() {
   const [periods, setPeriods] = useState<PayrollPeriodDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [formData, setFormData] = useState<CreatePeriodFormData>({
     month: "",
     year: new Date().getFullYear(),
@@ -48,35 +51,40 @@ export default function PayrollPeriodsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setErrorMsg(null);
     try {
       await payrollApi.createPayrollPeriod(formData as PayrollPeriodDTO);
       setShowCreateModal(false);
       setFormData({ month: "", year: new Date().getFullYear(), company: "", department: "" });
-      loadPeriods();
+      await loadPeriods();
     } catch (error) {
-      console.error("Failed to create payroll period:", error);
+      setErrorMsg(getApiErrorMessage(error, "Failed to create payroll period."));
+      setShowCreateModal(false);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleLock = async (id: number) => {
-    if (!user?.id) return;
+  const setPeriodLock = async (id: number, lock: boolean) => {
+    if (saving) return;
+    const userId = user?.id || user?.userId || 0;
+    setSaving(true);
+    setErrorMsg(null);
     try {
-      await payrollApi.lockPayrollPeriod(id, user.id);
-      loadPeriods();
+      await (lock ? payrollApi.lockPayrollPeriod(id, userId) : payrollApi.unlockPayrollPeriod(id, userId));
+      await loadPeriods();
     } catch (error) {
-      console.error("Failed to lock payroll period:", error);
+      setErrorMsg(getApiErrorMessage(error, `Failed to ${lock ? "lock" : "unlock"} payroll period.`));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleUnlock = async (id: number) => {
-    if (!user?.id) return;
-    try {
-      await payrollApi.unlockPayrollPeriod(id, user.id);
-      loadPeriods();
-    } catch (error) {
-      console.error("Failed to unlock payroll period:", error);
-    }
-  };
+  const handleLock = (id: number) => setPeriodLock(id, true);
+
+  const handleUnlock = (id: number) => setPeriodLock(id, false);
 
   const months = [
     "January", "February", "March", "April", "May", "June",
@@ -85,6 +93,11 @@ export default function PayrollPeriodsPage() {
 
   return (
     <div className="min-h-screen bg-[#0f1117] p-6 text-white/90">
+      {errorMsg && (
+        <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+          {errorMsg}
+        </div>
+      )}
       <div className="w-full space-y-6">
 
         {/* Header & Back Button */}
@@ -157,14 +170,16 @@ export default function PayrollPeriodsPage() {
                         {period.locked ? (
                           <button
                             onClick={() => handleUnlock(period.id)}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 transition"
+                            disabled={saving}
+                            className="disabled:opacity-50 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-400 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 transition"
                           >
                             Unlock Period
                           </button>
                         ) : (
                           <button
                             onClick={() => handleLock(period.id)}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 transition"
+                            disabled={saving}
+                            className="disabled:opacity-50 px-3 py-1.5 rounded-lg text-xs font-medium text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 transition"
                           >
                             Lock Period
                           </button>
@@ -259,9 +274,10 @@ export default function PayrollPeriodsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-xl hover:bg-indigo-500 shadow-lg shadow-indigo-600/20"
+                  disabled={saving}
+                  className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-xl hover:bg-indigo-500 shadow-lg shadow-indigo-600/20 disabled:opacity-50"
                 >
-                  Create Period
+                  {saving ? "Creating..." : "Create Period"}
                 </button>
               </div>
             </form>

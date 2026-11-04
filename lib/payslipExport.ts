@@ -35,7 +35,17 @@ function initials(name: string) {
 }
 
 /** Opens a print-friendly payslip so the user can use the browser “Save as PDF” dialog. */
-export function openPayslipPrintView(p: PayrollDTO, employeeName: string) {
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function openPayslipPrintView(p: PayrollDTO, rawEmployeeName: string) {
+  const employeeName = escapeHtml(rawEmployeeName);
   const w = window.open("", "_blank", "width=860,height=1000");
   if (!w) {
     alert("Please allow pop-ups to print or save your payslip.");
@@ -46,14 +56,14 @@ export function openPayslipPrintView(p: PayrollDTO, employeeName: string) {
     (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
   const status = (p.status ?? "PENDING").toUpperCase();
-  const statusStyle = STATUS_STYLES[status] ?? { bg: "#F1F0EA", fg: "#44443F", label: p.status ?? "—" };
-  const period = monthLabel(p.month);
+  const statusStyle = STATUS_STYLES[status] ?? { bg: "#F1F0EA", fg: "#44443F", label: escapeHtml(p.status ?? "—") };
+  const period = escapeHtml(monthLabel(p.month));
   const generatedOn = new Date().toLocaleDateString(undefined, {
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
-  const payslipId = `PS-${p.month?.replace("-", "") ?? "000000"}-${String(p.id).padStart(4, "0")}`;
+  const payslipId = escapeHtml(`PS-${p.month?.replace("-", "") ?? "000000"}-${String(p.id).padStart(4, "0")}`);
 
   const totalDed = p.totalDeductions || p.deductions || 0;
   const lateDays = p.lateDays || 0;
@@ -319,10 +329,10 @@ export function openPayslipPrintView(p: PayrollDTO, employeeName: string) {
     </div>
 
     <div class="employee-row">
-      <div class="avatar">${initials(employeeName)}</div>
+      <div class="avatar">${escapeHtml(initials(rawEmployeeName))}</div>
       <div>
         <p class="employee-name">${employeeName}</p>
-        <p class="employee-sub">Employee ID: ${p.userId}</p>
+        <p class="employee-sub">Employee ID: ${escapeHtml(p.userId)}</p>
       </div>
       <span class="status-pill">${statusStyle.label}</span>
     </div>

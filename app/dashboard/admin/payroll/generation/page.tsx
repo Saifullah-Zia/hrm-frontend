@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { getApiErrorMessage } from "@/lib/getApiErrorMessage";
 import Link from "next/link";
 import { payrollApi, PayrollPeriodDTO, PayrollDTO } from "@/services/payrollApi";
 import { useAuth } from "@/lib/useAuth";
@@ -40,6 +41,8 @@ export default function PayrollGenerationPage() {
   const [generating, setGenerating] = useState(false);
   const [togglingLock, setTogglingLock] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busyPayrollId, setBusyPayrollId] = useState<number | null>(null);
+  const [generateSummary, setGenerateSummary] = useState<{ message: string; skipped: string[] } | null>(null);
 
   const [showCreatePeriodModal, setShowCreatePeriodModal] = useState(false);
   const [creatingPeriod, setCreatingPeriod] = useState(false);
@@ -130,46 +133,48 @@ export default function PayrollGenerationPage() {
     const generatedBy = user?.id || user?.userId || 1;
     try {
       setErrorMsg(null);
+      setGenerateSummary(null);
       setGenerating(true);
       const res = await payrollApi.generateBulkPayroll(selectedPeriod.id, generatedBy);
-      console.log("Bulk generation result:", res);
+      // Details look like "Skipped for Name (ID: 7) - no basic salary set. "; hide the routine "already exists"
+      const skipped = Array.from((res.details || "").matchAll(/Skipped for (.+?) \(ID: (\d+)\) - (.+?)\.(?= |$)/g))
+        .filter((m) => m[3] !== "already exists")
+        .map((m) => `${m[1]} (ID ${m[2]}): ${m[3]}`);
+      setGenerateSummary({ message: res.message, skipped });
       await loadPayrolls(selectedPeriod.id);
       await loadPeriods();
     } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setErrorMsg(`Failed to generate payroll: ${msg}`);
+      setErrorMsg(`Failed to generate payroll: ${getApiErrorMessage(error, "Unknown error")}`);
     } finally {
       setGenerating(false);
     }
   };
 
-  const handleApprove = async (payrollId: number) => {
-    const approvedBy = user?.id || user?.userId || 1;
+  // Runs one row action at a time, so a double click cannot send it twice.
+  const runRowAction = async (payrollId: number, failureText: string, action: () => Promise<unknown>) => {
+    if (busyPayrollId !== null) return;
+    setBusyPayrollId(payrollId);
     try {
-      await payrollApi.approvePayroll(payrollId, approvedBy);
-      if (selectedPeriod) loadPayrolls(selectedPeriod.id);
+      setErrorMsg(null);
+      await action();
+      if (selectedPeriod) await loadPayrolls(selectedPeriod.id);
     } catch (error) {
-      console.error("Failed to approve payroll:", error);
+      setErrorMsg(`${failureText}: ${getApiErrorMessage(error, "Unknown error")}`);
+    } finally {
+      setBusyPayrollId(null);
     }
   };
 
-  const handleMarkAsPaid = async (payrollId: number) => {
-    try {
-      await payrollApi.markAsPaid(payrollId);
-      if (selectedPeriod) loadPayrolls(selectedPeriod.id);
-    } catch (error) {
-      console.error("Failed to mark payroll as paid:", error);
-    }
-  };
+  const handleApprove = (payrollId: number) =>
+    runRowAction(payrollId, "Failed to approve payroll", () =>
+      payrollApi.approvePayroll(payrollId, user?.id || user?.userId || 1)
+    );
 
-  const handleRegenerate = async (payrollId: number) => {
-    try {
-      await payrollApi.regeneratePayroll(payrollId);
-      if (selectedPeriod) loadPayrolls(selectedPeriod.id);
-    } catch (error) {
-      console.error("Failed to regenerate payroll:", error);
-    }
-  };
+  const handleMarkAsPaid = (payrollId: number) =>
+    runRowAction(payrollId, "Failed to mark payroll as paid", () => payrollApi.markAsPaid(payrollId));
+
+  const handleRegenerate = (payrollId: number) =>
+    runRowAction(payrollId, "Failed to regenerate payroll", () => payrollApi.regeneratePayroll(payrollId));
 
   if (loading) {
     return (
@@ -210,6 +215,22 @@ export default function PayrollGenerationPage() {
           <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm">
             <span className="flex-1">{errorMsg}</span>
             <button onClick={() => setErrorMsg(null)} className="text-rose-400 hover:text-white">✕</button>
+          </div>
+        )}
+
+        {generateSummary && (
+          <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-200 text-sm">
+            <div className="flex-1 space-y-1">
+              <p>{generateSummary.message}</p>
+              {generateSummary.skipped.length > 0 && (
+                <ul className="text-xs text-amber-300/90 list-disc pl-4 space-y-0.5">
+                  {generateSummary.skipped.map((line) => (
+                    <li key={line}>Skipped {line}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <button onClick={() => setGenerateSummary(null)} className="text-indigo-300 hover:text-white">✕</button>
           </div>
         )}
 
@@ -326,7 +347,8 @@ export default function PayrollGenerationPage() {
                               {p.status === "DRAFT" && (
                                 <button
                                   onClick={() => handleApprove(p.id)}
-                                  className="text-indigo-400 hover:text-indigo-300"
+                                  disabled={busyPayrollId !== null}
+                                  className="text-indigo-400 hover:text-indigo-300 disabled:opacity-50"
                                 >
                                   Approve
                                 </button>
@@ -334,7 +356,8 @@ export default function PayrollGenerationPage() {
                               {p.status === "APPROVED" && (
                                 <button
                                   onClick={() => handleMarkAsPaid(p.id)}
-                                  className="text-emerald-400 hover:text-emerald-300"
+                                  disabled={busyPayrollId !== null}
+                                  className="text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
                                 >
                                   Mark Paid
                                 </button>
@@ -342,7 +365,8 @@ export default function PayrollGenerationPage() {
                               {(p.status === "DRAFT" || p.status === "REVIEWED") && (
                                 <button
                                   onClick={() => handleRegenerate(p.id)}
-                                  className="text-amber-400 hover:text-amber-300"
+                                  disabled={busyPayrollId !== null}
+                                  className="text-amber-400 hover:text-amber-300 disabled:opacity-50"
                                 >
                                   Regenerate
                                 </button>

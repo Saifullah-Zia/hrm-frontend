@@ -1,5 +1,6 @@
 "use client";
 
+import ProtectedFileLink from "@/app/components/ProtectedFileLink";
 import { useMemo, useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/authStore";
@@ -619,17 +620,12 @@ export default function EmployeeLeavePage() {
                       </td>
                       <td className="px-4 py-3 text-xs">
                         {row.attachmentUrl ? (
-                          <a
-                            href={`${BASE_URL}${row.attachmentUrl}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 underline"
-                          >
+                          <ProtectedFileLink url={row.attachmentUrl!} className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 underline">
                             <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                               <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
                             </svg>
                             Download
-                          </a>
+                          </ProtectedFileLink>
                         ) : (
                           <span className="text-white/20">—</span>
                         )}

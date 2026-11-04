@@ -1,4 +1,5 @@
 "use client";
+import ProtectedFileLink from "@/app/components/ProtectedFileLink";
 import { Toast } from "@/app/components/Toast";
 
 import { useEffect, useState, useMemo } from "react";
@@ -168,17 +169,12 @@ function ViewDetailsModal({
           {leave.attachmentUrl && (
             <div className="bg-white/[0.04] border border-white/[0.06] rounded-xl p-4">
               <h4 className="text-white/60 text-xs font-semibold uppercase tracking-wider mb-3">Attachment</h4>
-              <a
-                href={`${BASE_URL}${leave.attachmentUrl}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 text-indigo-400 hover:text-indigo-300 text-sm transition-colors"
-              >
+              <ProtectedFileLink url={leave.attachmentUrl!} className="inline-flex items-center gap-2 text-indigo-400 hover:text-indigo-300 text-sm transition-colors">
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
                 </svg>
                 View Attachment
-              </a>
+              </ProtectedFileLink>
             </div>
           )}
         </div>
@@ -527,17 +523,12 @@ export default function AdminLeavePage() {
                         {/* Attachment */}
                         <td className="px-5 py-4">
                           {leave.attachmentUrl ? (
-                            <a
-                              href={`${BASE_URL}${leave.attachmentUrl}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 underline text-xs"
-                            >
+                            <ProtectedFileLink url={leave.attachmentUrl!} className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 underline text-xs">
                               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
                               </svg>
                               Attachment
-                            </a>
+                            </ProtectedFileLink>
                           ) : (
                             <span className="text-white/20 text-xs">—</span>
                           )}

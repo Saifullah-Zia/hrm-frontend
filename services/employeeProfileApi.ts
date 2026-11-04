@@ -205,25 +205,6 @@ function normalizeProfilesList(data: unknown): EmployeeProfileDto[] {
     .filter((p): p is EmployeeProfileDto => p != null && p.userId > 0);
 }
 
-function findProfileForUser(
-  profiles: EmployeeProfileDto[],
-  userId: number,
-  email?: string
-): EmployeeProfileDto | null {
-  const byUser = profiles.find((p) => Number(p.userId) === Number(userId));
-  if (byUser) return byUser;
-  if (email) {
-    const e = email.trim().toLowerCase();
-    const byEmail = profiles.find(
-      (p) =>
-        typeof (p as EmployeeProfileDto & { email?: string }).email === "string" &&
-        (p as EmployeeProfileDto & { email?: string }).email!.trim().toLowerCase() === e
-    );
-    if (byEmail) return byEmail;
-  }
-  return null;
-}
-
 export function mergeProfiles(
   existing: EmployeeProfileDto[],
   ...incoming: EmployeeProfileDto[]
@@ -377,18 +358,10 @@ export const employeeProfileApi = {
     const me = await employeeProfileApi.getMe();
     if (me && Number(me.userId) === Number(userId)) return me;
 
-    try {
-      const all = await employeeProfileApi.getAll();
-      const found = findProfileForUser(all, userId, options?.email);
-      if (found) return found;
-    } catch (err: unknown) {
-      if (axiosStatus(err) === 403) forbidden = true;
-    }
-
     if (forbidden) {
       throw new EmployeeProfileLoadError(
         "FORBIDDEN",
-        "Your account cannot read employee profiles. On the backend, allow EMPLOYEE to call GET /api/employee-profiles/user/{userId} (own id only) or add GET /api/employee-profiles/me.",
+        "Your account cannot read this employee profile.",
         403
       );
     }

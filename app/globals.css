@@ -275,7 +275,7 @@ html.light [class*="text-white/30"] { color: #64748b !important; }
 html.light [class*="text-white/25"] { color: #64748b !important; }
 html.light [class*="text-white/20"] { color: #64748b !important; }
 
-/* ── Hardcoded hex text from employee-profiles, documents, chat ── */
+/* ── Hardcoded hex text from employee-profiles, documents ── */
 html.light [class*="text-[#E2E4F0]"],
 html.light [class*="text-[#e2e4f0]"] { color: #1e293b !important; }
 

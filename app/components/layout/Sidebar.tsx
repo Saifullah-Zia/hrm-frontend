@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuthStore } from "@/store/authStore";
 import { BRAND_FULL_NAME, BRAND_LOGO_PATH } from "@/lib/branding";
-import { chatApi } from "@/services/chatApi";
+import apiClient from "@/lib/apiClient";
 import { leaveApi } from "@/services/leaveApi";
 import { attendanceCorrectionApi } from "@/services/attendanceCorrectionApi";
 import { probationApi } from "@/services/probationApi";
@@ -59,7 +59,6 @@ const ICONS = {
   chart: "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
   user: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z",
   clipboard: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4",
-  chat: "M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z",
   notice: "M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z",
   logout: "M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1",
   home: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6",
@@ -93,7 +92,6 @@ function isGroup(entry: NavEntry): entry is NavGroup {
 const NAV_ITEMS: Record<string, NavEntry[]> = {
   SUPERADMIN: [
     { label: "Dashboard", href: "/dashboard/superadmin", icon: "home", exact: true },
-    { label: "Team Chat", href: "/dashboard/chat", icon: "chat" },
     {
       groupLabel: "People",
       icon: "users",
@@ -138,7 +136,6 @@ const NAV_ITEMS: Record<string, NavEntry[]> = {
   ],
   ADMIN: [
     { label: "Dashboard", href: "/dashboard/admin", icon: "home", exact: true },
-    { label: "Team Chat", href: "/dashboard/chat", icon: "chat" },
     {
       groupLabel: "People",
       icon: "users",
@@ -182,7 +179,6 @@ const NAV_ITEMS: Record<string, NavEntry[]> = {
   ],
   EMPLOYEE: [
     { label: "Dashboard", href: "/dashboard/employee", icon: "home", exact: true },
-    { label: "Team Chat", href: "/dashboard/chat", icon: "chat" },
     { label: "My Profile", href: "/dashboard/employee/profile", icon: "user" },
     { label: "Apply for Leave", href: "/dashboard/employee/leave", icon: "calendar" },
     { label: "My Resignation", href: "/dashboard/employee/resignation", icon: "document" },
@@ -216,8 +212,6 @@ interface SidebarProps {
 export default function Sidebar({ isOpen, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { user, logout } = useAuthStore();
-
-  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [pendingLeaveCount, setPendingLeaveCount] = useState(0);
   const [pendingCorrectionCount, setPendingCorrectionCount] = useState(0);
   const [probationPendingCount, setProbationPendingCount] = useState(0);
@@ -281,55 +275,17 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
     }));
   };
 
-  // ── Chat unread count ────────────────────────────────────────
-  const fetchChatUnreadCount = useCallback(async () => {
-    try {
-      const conversations = await chatApi.getMyConversations();
-      const totalUnread = conversations.reduce((acc, conv) => acc + (conv.unreadCount ?? 0), 0);
-      setUnreadChatCount(totalUnread);
-    } catch (err) {
-      console.error("Failed to fetch unread chat count:", err);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!user) {
-      setUnreadChatCount(0);
-      return;
-    }
-
-    fetchChatUnreadCount();
-
-    const handleCustomEvent = (e: Event) => {
-      const customEvent = e as CustomEvent<number>;
-      if (customEvent.detail !== undefined) {
-        setUnreadChatCount(customEvent.detail);
-      }
-    };
-
-    window.addEventListener("unread-chat-count-changed", handleCustomEvent);
-
-    return () => {
-      window.removeEventListener("unread-chat-count-changed", handleCustomEvent);
-    };
-  }, [user, fetchChatUnreadCount]);
-
-  // Poll only while the tab is visible (was every 8s + refetch on every navigation)
-  useVisibleInterval(fetchChatUnreadCount, 30_000, !!user);
-
   // ── Pending leave, correction & probation counts ──────────────────
   const isAdminRole = user?.role === "SUPERADMIN" || user?.role === "ADMIN";
 
   const fetchPendingCounts = useCallback(async () => {
     try {
-      const [leaves, corrections, probation] = await Promise.all([
-        leaveApi.getByStatus("PENDING"),
-        attendanceCorrectionApi.getPending(),
-        probationApi.getPendingConfirmation(),
-      ]);
-      setPendingLeaveCount(Array.isArray(leaves) ? leaves.length : 0);
-      setPendingCorrectionCount(Array.isArray(corrections) ? corrections.length : 0);
-      setProbationPendingCount(Array.isArray(probation) ? probation.length : 0);
+      const { data } = await apiClient.get<{ leaves: number; corrections: number; probation: number }>(
+        "/api/dashboard/pending-counts"
+      );
+      setPendingLeaveCount(data.leaves ?? 0);
+      setPendingCorrectionCount(data.corrections ?? 0);
+      setProbationPendingCount(data.probation ?? 0);
     } catch {
       // Silently ignore
     }
@@ -377,7 +333,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
     return () => window.removeEventListener(EMPLOYEE_BADGES_REFRESH_EVENT, handleRefresh);
   }, [user, isEmployeeRole, fetchEmployeeBadges]);
 
-  useVisibleInterval(fetchEmployeeBadges, 30_000, !!user && isEmployeeRole);
+  useVisibleInterval(fetchEmployeeBadges, 60_000, !!user && isEmployeeRole);
 
   const role = user?.role ?? "EMPLOYEE";
   const navItems = NAV_ITEMS[role] ?? NAV_ITEMS.EMPLOYEE;
@@ -386,7 +342,6 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
 
   // Helper to resolve badge count for a specific item label
   const getItemBadge = (label: string) => {
-    if (label === "Team Chat" && unreadChatCount > 0) return { count: unreadChatCount, color: "bg-rose-500" };
     if (label === "Leave Approvals" && pendingLeaveCount > 0) return { count: pendingLeaveCount, color: "bg-amber-500" };
     if (label === "Corrections Review" && pendingCorrectionCount > 0) return { count: pendingCorrectionCount, color: "bg-amber-500" };
     if (label === "Probation" && probationPendingCount > 0) return { count: probationPendingCount, color: "bg-amber-500" };

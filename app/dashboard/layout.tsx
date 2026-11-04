@@ -10,7 +10,11 @@ import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import { getTokenExpiryMs, isTokenExpired } from "@/lib/jwtExpiry";
 import { presenceApi } from "@/services/presenceApi";
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { staleTime: 30_000, refetchOnWindowFocus: false },
+  },
+});
 
 export default function DashboardLayout({
   children,

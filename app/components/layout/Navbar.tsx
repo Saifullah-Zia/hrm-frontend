@@ -91,6 +91,10 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
     return t === "NOTICE_RECEIVED" || t.includes("NOTICE");
   };
 
+  // The full list is only needed to de-duplicate announcements, so it is reused between polls.
+  const knownNotifications = useRef<NotificationDTO[] | null>(null);
+  const lastUnreadCount = useRef<number | null>(null);
+
   const fetchNotifications = async () => {
     setLoading(true);
     try {
@@ -99,6 +103,8 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
         notificationApi.getUnreadCount(),
         isEmployee() ? announcementApi.getActive().catch(() => []) : Promise.resolve([]),
       ]);
+      knownNotifications.current = notifs;
+      lastUnreadCount.current = count.count;
       const merged = mergeWithAnnouncementAlerts(notifs, activeAnnouncements);
       setNotifications(merged.slice(0, 8));
       setUnreadCount(
@@ -113,13 +119,18 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
 
   const fetchUnreadCount = async () => {
     try {
-      const [count, notifs, activeAnnouncements] = await Promise.all([
+      const [count, activeAnnouncements] = await Promise.all([
         notificationApi.getUnreadCount(),
-        notificationApi.getNotifications().catch(() => [] as NotificationDTO[]),
         isEmployee() ? announcementApi.getActive().catch(() => []) : Promise.resolve([]),
       ]);
+      if (knownNotifications.current === null || lastUnreadCount.current !== count.count) {
+        knownNotifications.current = await notificationApi
+          .getNotifications()
+          .catch(() => [] as NotificationDTO[]);
+        lastUnreadCount.current = count.count;
+      }
       setUnreadCount(
-        countUnreadIncludingAnnouncements(count.count, notifs, activeAnnouncements)
+        countUnreadIncludingAnnouncements(count.count, knownNotifications.current, activeAnnouncements)
       );
     } catch (error) {
       console.error("Failed to fetch unread count:", error);
@@ -136,13 +147,13 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
     }
   };
 
-  // Initial unread count + poll every 30s (all roles — employees see e.g. new payroll)
+  // Initial unread count + poll every 60s (all roles — employees see e.g. new payroll)
   useEffect(() => {
     fetchUnreadCount();
   }, [user?.role]);
 
   // Poll only while the tab is visible
-  useVisibleInterval(fetchUnreadCount, 30000);
+  useVisibleInterval(fetchUnreadCount, 60_000);
 
   // Close dropdowns on outside click
   useEffect(() => {

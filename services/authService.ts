@@ -11,7 +11,6 @@ const api = axios.create({
 
 interface LoginResponse {
   accessToken: string;
-  refreshToken?: string;
   role?: string;
   name?: string;
   userId?: number;
@@ -20,16 +19,12 @@ interface LoginResponse {
 
 function persistSession(
   accessToken: string,
-  extras: Partial<Pick<LoginResponse, "role" | "name" | "userId" | "email" | "refreshToken">> & {
+  extras: Partial<Pick<LoginResponse, "role" | "name" | "userId" | "email">> & {
     emailFallback?: string;
   }
 ) {
   localStorage.setItem("token", accessToken);
-  if (extras.refreshToken) {
-    localStorage.setItem("refreshToken", extras.refreshToken);
-  } else {
-    localStorage.removeItem("refreshToken");
-  }
+  localStorage.removeItem("refreshToken");
 
   const authStoreData = {
     state: {
@@ -69,7 +64,6 @@ export async function loginUser(credentials: {
   const userId = parseUserId(response.data.userId);
 
   persistSession(token, {
-    refreshToken: response.data.refreshToken,
     role: response.data.role,
     name: response.data.name,
     userId,
@@ -120,8 +114,8 @@ export async function registerUser(data: {
 
 export async function verifyEmail(email: string, otp: string): Promise<string> {
   const cleanEmail = email.trim().toLowerCase();
-  const { data } = await api.post<string>("/api/auth/verify-email", null, {
-    params: { email: cleanEmail, otp },
+  const { data } = await api.post<string>("/api/auth/verify-email", new URLSearchParams({ email: cleanEmail, otp }), {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
     transformResponse: [(raw) => {
       if (typeof raw !== "string") return raw;
       const t = raw.trim();
@@ -184,8 +178,8 @@ export async function resetPassword(
   newPassword: string
 ): Promise<string> {
   const cleanEmail = email.trim().toLowerCase();
-  const { data } = await api.post<string>("/api/auth/reset-password", null, {
-    params: { email: cleanEmail, otp, newPassword },
+  const { data } = await api.post<string>("/api/auth/reset-password", new URLSearchParams({ email: cleanEmail, otp, newPassword }), {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
     transformResponse: [(raw) => {
       if (typeof raw !== "string") return raw;
       const t = raw.trim();
@@ -205,5 +199,4 @@ export async function resetPassword(
 export async function logoutUser(): Promise<void> {
   localStorage.removeItem("token");
   localStorage.removeItem("refreshToken");
-  await api.post("/api/auth/logout").catch(() => {});
 }

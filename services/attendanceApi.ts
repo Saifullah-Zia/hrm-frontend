@@ -81,8 +81,15 @@ export interface ManualAttendanceResult {
 
 export const attendanceApi = {
 
-  getAll: (): Promise<AttendanceDTO[]> =>
-    apiFetch<AttendanceDTO[]>("/api/attendance"),
+  /** HR screens: all employees' records between two dates (yyyy-mm-dd). */
+  getRange: (start: string, end: string): Promise<AttendanceDTO[]> =>
+    apiFetch<AttendanceDTO[]>(`/api/attendance/range?start=${start}&end=${end}`),
+
+  /** The newest rows only: enough to find today's record or a shift still open. */
+  getRecentByUserId: (userId: number, size = 14): Promise<AttendanceDTO[]> =>
+    apiFetch<{ content?: AttendanceDTO[] } | AttendanceDTO[]>(
+      `/api/attendance/user/${userId}/paged?page=0&size=${size}&sortBy=date&sortDir=desc`
+    ).then((r) => (Array.isArray(r) ? r : r.content ?? [])),
 
   getById: (id: number): Promise<AttendanceDTO> =>
     apiFetch<AttendanceDTO>(`/api/attendance/${id}`),
