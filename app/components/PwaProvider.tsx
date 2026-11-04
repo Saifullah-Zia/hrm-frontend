@@ -112,7 +112,7 @@ export default function PwaProvider() {
         fontSize: 14,
       }}
     >
-      <img src="/icons/icon-192.png" alt="" width={40} height={40} style={{ borderRadius: 10 }} />
+      <img src="/icons/icon-192-v2.png" alt="" width={40} height={40} style={{ borderRadius: 10 }} />
       <div style={{ flex: 1, lineHeight: 1.35 }}>
         <strong style={{ display: "block" }}>Install JCAT HRM</strong>
         <span style={{ color: "#9aa0b0" }}>
