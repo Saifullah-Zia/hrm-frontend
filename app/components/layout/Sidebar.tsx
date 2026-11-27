@@ -145,6 +145,7 @@ const NAV_ITEMS: Record<string, NavEntry[]> = {
         { label: "Probation", href: "/dashboard/admin/probation", icon: "calendar" },
         { label: "Resignations", href: "/dashboard/admin/resignations", icon: "document" },
         { label: "Department View", href: "/dashboard/admin/departments", icon: "building" },
+        { label: "Positions", href: "/dashboard/admin/positions", icon: "briefcase" },
       ],
     },
     {
