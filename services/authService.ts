@@ -1,5 +1,6 @@
 import axios from "axios";
 import { parseUserId } from "@/lib/parseUserId";
+import { setMustChangePassword } from "@/lib/mustChangePassword";
 
 const baseURL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
 
@@ -15,6 +16,7 @@ interface LoginResponse {
   name?: string;
   userId?: number;
   email?: string;
+  mustChangePassword?: boolean;
 }
 
 function persistSession(
@@ -49,6 +51,8 @@ export type LoginSession = {
   role?: string;
   name?: string;
   email?: string;
+  /** HR chose this password: the person must pick their own before using the app. */
+  mustChangePassword: boolean;
 };
 
 export async function loginUser(credentials: {
@@ -70,8 +74,11 @@ export async function loginUser(credentials: {
     email: response.data.email,
     emailFallback: cleanEmail,
   });
+  const mustChange = response.data.mustChangePassword === true;
+  setMustChangePassword(mustChange);
 
   return {
+    mustChangePassword: mustChange,
     token,
     userId,
     role: response.data.role,

@@ -7,6 +7,7 @@ import apiClient from "@/lib/apiClient";
 import { Toast } from "@/app/components/Toast";
 import { employeeProfileApi } from "@/services/employeeProfileApi";
 import { loginUser } from "@/services/authService";
+import { mustChangePassword } from "@/lib/mustChangePassword";
 import { getAvatarUrl, getUserInitials } from "@/lib/avatarUrl";
 import { getApiErrorMessage } from "@/lib/getApiErrorMessage";
 import { getPasswordStrength, strengthBarColor, strengthTextColor } from "@/lib/passwordStrength";
@@ -118,6 +119,13 @@ export default function SettingsPage() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordLoading, setPasswordLoading] = useState(false);
+  // Read once on load; cleared by loginUser after the new password works.
+  const [mustChange, setMustChange] = useState(false);
+  useEffect(() => {
+    // Reads localStorage, which is only available after mounting.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMustChange(mustChangePassword());
+  }, []);
 
   const [toast, setToast] = useState<ToastState>(null);
 
@@ -226,6 +234,11 @@ export default function SettingsPage() {
       setOldPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      if (mustChange) {
+        setMustChange(false);
+        setToast({ message: "Your new password is set. You can now use JCAT HRM.", type: "success" });
+        return;
+      }
       setToast({ message: "Password changed. Other devices have been signed out.", type: "success" });
     } catch (err: unknown) {
       setToast({ message: getApiErrorMessage(err, "Could not change your password."), type: "error" });
@@ -247,6 +260,16 @@ export default function SettingsPage() {
   return (
     <div className="max-w-5xl space-y-8">
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+
+      {mustChange && (
+        <div role="alert" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-5 py-4 text-sm text-amber-100">
+          <p className="font-semibold">Choose your own password to continue</p>
+          <p className="mt-1 text-amber-100/75">
+            HR set a temporary password for your account. Enter it as your current password below, then choose a new one
+            that only you know.
+          </p>
+        </div>
+      )}
 
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-white/90">Settings</h1>

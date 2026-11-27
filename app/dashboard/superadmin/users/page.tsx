@@ -1,163 +1,144 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import apiClient from "@/lib/apiClient";
+import { getApiErrorMessage } from "@/lib/getApiErrorMessage";
+import { useAuthStore } from "@/store/authStore";
+import { Toast } from "@/app/components/Toast";
 import { probationStatusBadgeClass, probationStatusShortLabel } from "@/services/probationApi";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  KeyRound,
+  Loader2,
+  Mail,
+  Pencil,
+  Plus,
+  Power,
+  RefreshCw,
+  Search,
+  Trash2,
+  UserCheck,
+  X,
+} from "lucide-react";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// ─── types ───────────────────────────────────────────────────────────────────
 
 type Role = "SUPERADMIN" | "ADMIN" | "EMPLOYEE";
+type AccountStatus = "ACTIVE" | "DEACTIVATED" | "UNVERIFIED";
 
-interface UserDTO {
+interface User {
   id: number;
   name: string;
   email: string;
   role: Role;
-  active?: boolean;
   probationStartDate?: string | null;
   probationEndDate?: string | null;
   probationStatus?: string | null;
+  accountStatus: AccountStatus;
+  deactivatedAt?: string | null;
+  mustChangePassword?: boolean;
+  lastSeenMinutesAgo?: number | null;
+  createdAt?: string | null;
+  departmentName?: string | null;
+  positionTitle?: string | null;
 }
 
-interface CreateUserPayload {
-  name: string;
-  email: string;
-  password: string;
-  role: Role;
-  /** Sent when creating an employee; backend must persist for probation dashboards to list the user. */
-  probationStartDate?: string | null;
-  probationEndDate?: string | null;
-  probationStatus?: string | null;
-}
+type Dialog =
+  | { kind: "form"; user: User | null }
+  | { kind: "password"; user: User }
+  | { kind: "deactivate"; user: User }
+  | { kind: "activate"; user: User }
+  | { kind: "delete"; user: User }
+  | null;
 
-interface ChangePasswordPayload {
-  oldPassword: string;
-  newPassword: string;
-}
+type StatusFilter = "current" | "DEACTIVATED" | "all";
+type RoleFilter = "all" | Role;
+type ProbationFilter = "all" | "ON_PROBATION" | "COMPLETED" | "CONFIRMED";
 
-// ─── API Layer ────────────────────────────────────────────────────────────────
+// ─── helpers ─────────────────────────────────────────────────────────────────
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
-
-async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  // Read from Zustand persisted storage, same key authStore uses
-  const stored = localStorage.getItem("hrm-auth");
-  const token = stored ? JSON.parse(stored)?.state?.token : null;
-
-  if (!token) throw new Error("No auth token found. Please log in again.");
-
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-      ...options?.headers,
-    },
-  });
-
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
-}
-
-const userApi = {
-  getAll: () => apiFetch<UserDTO[]>("/api/users"),
-  create: (payload: CreateUserPayload) =>
-    apiFetch<UserDTO>("/api/users", { method: "POST", body: JSON.stringify(payload) }),
-  update: (id: number, payload: Partial<UserDTO>) =>
-    apiFetch<UserDTO>(`/api/users/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
-  delete: (id: number) =>
-    apiFetch<{ message: string }>(`/api/users/${id}`, { method: "DELETE" }),
-  changePassword: (id: number, payload: ChangePasswordPayload) =>
-    apiFetch<{ message: string }>(`/api/users/${id}/change-password`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
+const ROLE_LABEL: Record<Role, string> = { SUPERADMIN: "Super Admin", ADMIN: "Admin", EMPLOYEE: "Employee" };
+const ROLE_STYLE: Record<Role, string> = {
+  SUPERADMIN: "bg-[#FC0175]/12 text-[#FF7AB8] border-[#FC0175]/30",
+  ADMIN: "bg-amber-500/12 text-amber-300 border-amber-500/30",
+  EMPLOYEE: "bg-emerald-500/10 text-emerald-300 border-emerald-500/25",
 };
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function fmtShort(d: string | null | undefined) {
-  if (!d) return "—";
-  try {
-    return new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-  } catch {
-    return "—";
-  }
-}
-
-/** Up to two letters for avatar chips (first + last word, or first two chars). */
-function getInitials(name: string | null | undefined): string {
-  const s = (name ?? "").trim();
-  if (!s) return "?";
-  const parts = s.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
-  return s.slice(0, 2).toUpperCase();
-}
-
-// Matches the sidebar ROLE_COLORS exactly
-const ROLE_STYLES: Record<Role, string> = {
-  SUPERADMIN: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25",
-  ADMIN:      "bg-amber-500/15 text-amber-400 border border-amber-500/25",
-  EMPLOYEE:   "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25",
+const AVATAR_STYLE: Record<Role, string> = {
+  SUPERADMIN: "bg-[#FC0175]/15 text-[#FF7AB8] border-[#FC0175]/30",
+  ADMIN: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+  EMPLOYEE: "bg-emerald-500/12 text-emerald-300 border-emerald-500/25",
 };
-
-// Avatar background per role
-const AVATAR_STYLES: Record<Role, string> = {
-  SUPERADMIN: "bg-indigo-500/20 border-indigo-500/30 text-indigo-300",
-  ADMIN:      "bg-amber-500/20 border-amber-500/30 text-amber-300",
-  EMPLOYEE:   "bg-emerald-500/20 border-emerald-500/30 text-emerald-300",
-};
-
-const ROLE_LABEL: Record<Role, string> = {
-  SUPERADMIN: "Superadmin",
-  ADMIN:      "Admin",
-  EMPLOYEE:   "Employee",
-};
-
-// ─── Icon SVG helper ──────────────────────────────────────────────────────────
-
-const Icon = ({ d, className = "w-4 h-4" }: { d: string; className?: string }) => (
-  <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
-    <path strokeLinecap="round" strokeLinejoin="round" d={d} />
-  </svg>
-);
-
-const ICONS = {
-  search:   "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z",
-  plus:     "M12 4v16m8-8H4",
-  edit:     "M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z",
-  key:      "M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z",
-  trash:    "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16",
-  users:    "M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z",
-  shield:   "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z",
-  close:    "M6 18L18 6M6 6l12 12",
-};
-
-// ─── Shared input style matching dark theme ───────────────────────────────────
 
 const inputClass =
-  "w-full px-3 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 focus:border-indigo-500/40 transition-colors";
+  "w-full px-3 py-2.5 text-sm rounded-xl bg-[#0F1120] border border-[#2A2D45] text-white/90 placeholder:text-white/25 focus:outline-none focus:border-[#FC0175] focus:ring-1 focus:ring-[#FC0175]/40 transition-colors disabled:opacity-50";
 
-const selectClass =
-  "w-full px-3 py-2.5 text-sm rounded-xl bg-[#1a1d2e] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 focus:border-indigo-500/40 transition-colors";
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("") || "?";
 
-// ─── Modal shell ──────────────────────────────────────────────────────────────
+const parseDay = (s: string) => {
+  const [y, m, d] = s.slice(0, 10).split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
+const fmtDay = (s?: string | null) =>
+  s ? parseDay(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+const daysUntil = (s: string) => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((parseDay(s).getTime() - today.getTime()) / 86_400_000);
+};
 
-function Modal({
-  open, onClose, children,
-}: {
-  open: boolean; onClose: () => void; children: React.ReactNode;
-}) {
-  if (!open) return null;
+function lastSeen(mins?: number | null): string {
+  if (mins === null || mins === undefined) return "Never signed in";
+  if (mins < 3) return "Online now";
+  if (mins < 60) return `${mins} min ago`;
+  const h = Math.floor(mins / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `${d} ${d === 1 ? "day" : "days"} ago`;
+  const mo = Math.floor(d / 30);
+  return mo < 12 ? `${mo} mo ago` : "Over a year ago";
+}
+
+/** 12 easy-to-read characters (no 0/O, 1/l/I) from the browser's secure random source. */
+function generatePassword(): string {
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = new Uint32Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
+}
+
+function probationHint(u: User): string | null {
+  if (u.probationStatus !== "ON_PROBATION" || !u.probationEndDate) return null;
+  const d = daysUntil(u.probationEndDate);
+  if (d < 0) return `ended ${-d} ${d === -1 ? "day" : "days"} ago`;
+  if (d === 0) return "ends today";
+  if (d <= 7) return `ends in ${d} ${d === 1 ? "day" : "days"}`;
+  return `ends ${fmtDay(u.probationEndDate)}`;
+}
+
+// ─── small building blocks ───────────────────────────────────────────────────
+
+function Modal({ labelId, onClose, children }: { labelId: string; onClose: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
       <div
-        className="bg-[#13151e] border border-white/[0.08] rounded-2xl shadow-2xl w-full max-w-lg p-6 mx-4 max-h-[90vh] overflow-y-auto"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelId}
         onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md max-h-[92vh] flex flex-col bg-[#0D0F1E] border border-[#2A2D45] rounded-2xl shadow-2xl"
       >
         {children}
       </div>
@@ -165,551 +146,900 @@ function Modal({
   );
 }
 
-function FormField({ label, children }: { label: string; children: React.ReactNode }) {
+function ModalHeader({ id, title, subtitle, onClose }: { id: string; title: string; subtitle?: string; onClose: () => void }) {
   return (
-    <div className="mb-4">
-      <label className="block text-xs font-medium text-white/50 mb-1.5 uppercase tracking-wide">
+    <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 border-b border-[#2A2D45]">
+      <div className="min-w-0">
+        <h2 id={id} className="text-base font-semibold text-white truncate">
+          {title}
+        </h2>
+        {subtitle && <p className="text-xs text-[#8B8FA8] mt-0.5 truncate">{subtitle}</p>}
+      </div>
+      <button onClick={onClose} aria-label="Close" className="p-1.5 -mr-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/5">
+        <X size={18} />
+      </button>
+    </div>
+  );
+}
+
+function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-medium text-white/60 mb-1.5">
         {label}
+        {hint && <span className="text-white/30 font-normal"> {hint}</span>}
       </label>
       {children}
     </div>
   );
 }
 
-// ─── User Form Modal ──────────────────────────────────────────────────────────
-
-interface UserFormModalProps {
-  open: boolean; onClose: () => void;
-  onSave: (data: CreateUserPayload | Partial<UserDTO>) => Promise<void>;
-  editUser?: UserDTO | null;
+function ErrorNote({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <p role="alert" className="text-sm text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
+      {message}
+    </p>
+  );
 }
 
-type UserFormState = {
-  name: string;
-  email: string;
-  password: string;
-  role: Role;
-  probationStartDate: string;
-  probationEndDate: string;
-  probationStatus: string;
-};
-
-function emptyUserForm(): UserFormState {
-  return {
-    name: "",
-    email: "",
-    password: "",
-    role: "EMPLOYEE",
-    probationStartDate: "",
-    probationEndDate: "",
-    probationStatus: "",
-  };
+function Footer({ children }: { children: React.ReactNode }) {
+  return <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 px-6 py-4 border-t border-[#2A2D45]">{children}</div>;
 }
 
-function UserFormModal({ open, onClose, onSave, editUser }: UserFormModalProps) {
-  const isEdit = Boolean(editUser);
-  const [form, setForm] = useState<UserFormState>(emptyUserForm);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+const btnGhost =
+  "px-4 py-2.5 text-sm text-white/60 border border-[#2A2D45] rounded-xl hover:bg-white/5 hover:text-white transition-colors";
+const btnPrimary =
+  "inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-[#FC0175] hover:bg-[#d40068] text-white rounded-xl disabled:opacity-50 transition-colors";
+const btnDanger =
+  "inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-rose-600 hover:bg-rose-500 text-white rounded-xl disabled:opacity-50 transition-colors";
 
-  useEffect(() => {
-    if (editUser) {
-      setForm({
-        name: editUser.name,
-        email: editUser.email,
-        password: "",
-        role: editUser.role,
-        probationStartDate: (editUser.probationStartDate ?? "").slice(0, 10),
-        probationEndDate: (editUser.probationEndDate ?? "").slice(0, 10),
-        probationStatus: editUser.probationStatus ?? "",
-      });
-    } else {
-      setForm(emptyUserForm());
-    }
-    setError("");
-  }, [editUser, open]);
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
+function PasswordWithTools({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
     try {
-      if (isEdit) {
-        const payload: Partial<UserDTO> = {
-          name: form.name,
-          email: form.email,
-          role: form.role,
-        };
-        if (form.role === "EMPLOYEE") {
-          payload.probationStartDate = form.probationStartDate.trim() || null;
-          payload.probationEndDate = form.probationEndDate.trim() || null;
-          payload.probationStatus = form.probationStatus.trim() || null;
-        }
-        await onSave(payload);
-      } else {
-        const payload: CreateUserPayload = {
-          name: form.name,
-          email: form.email,
-          password: form.password,
-          role: form.role,
-        };
-        if (form.role === "EMPLOYEE") {
-          const ps = form.probationStartDate.trim();
-          const pe = form.probationEndDate.trim();
-          const st = form.probationStatus.trim();
-          if (ps) payload.probationStartDate = ps;
-          if (pe) payload.probationEndDate = pe;
-          if (st) payload.probationStatus = st;
-        }
-        await onSave(payload);
-      }
-      onClose();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setLoading(false);
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked: the password is visible to copy by hand */
     }
-  }
-
+  };
   return (
-    <Modal open={open} onClose={onClose}>
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-base font-semibold text-white/90">
-          {isEdit ? "Edit user" : "Add new user"}
-        </h2>
-        <button onClick={onClose} className="text-white/30 hover:text-white/70 transition-colors">
-          <Icon d={ICONS.close} />
-        </button>
-      </div>
-      <form onSubmit={handleSubmit}>
-        <FormField label="Full name">
-          <input className={inputClass} type="text" value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            placeholder="John Doe" required />
-        </FormField>
-        <FormField label="Email">
-          <input className={inputClass} type="email" value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-            placeholder="john@example.com" required />
-        </FormField>
-        {!isEdit && (
-          <FormField label="Password">
-            <input className={inputClass} type="password" value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
-              placeholder="Min 8 characters" required minLength={8} />
-          </FormField>
-        )}
-        <FormField label="Role">
-          <select className={selectClass} value={form.role}
-            onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
-            <option value="SUPERADMIN">Superadmin</option>
-            <option value="ADMIN">Admin</option>
-            <option value="EMPLOYEE">Employee</option>
-          </select>
-        </FormField>
-
-        {form.role === "EMPLOYEE" && (
-          <div className="mb-4 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-4">
-            <p className="text-xs font-medium text-white/50 uppercase tracking-wide">Probation (optional)</p>
-            <p className="text-[11px] text-white/30 leading-relaxed -mt-2">
-              For them to appear on the Probation dashboard, set status to <span className="text-white/45">On probation</span>{" "}
-              (your API must save these fields). Creating an account alone does not add them to that list.
-            </p>
-            <div>
-              <label className="block text-xs font-medium text-white/50 mb-1.5 uppercase tracking-wide">Probation status</label>
-              <select
-                className={selectClass}
-                value={form.probationStatus}
-                onChange={(e) => setForm({ ...form, probationStatus: e.target.value })}
-              >
-                <option value="">Not set</option>
-                <option value="ON_PROBATION">On probation</option>
-                <option value="COMPLETED">Completed (awaiting HR)</option>
-                <option value="CONFIRMED">Confirmed permanent</option>
-              </select>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-white/50 mb-1.5 uppercase tracking-wide">Start date</label>
-                <input
-                  className={inputClass}
-                  type="date"
-                  value={form.probationStartDate}
-                  onChange={(e) => setForm({ ...form, probationStartDate: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-white/50 mb-1.5 uppercase tracking-wide">End date</label>
-                <input
-                  className={inputClass}
-                  type="date"
-                  value={form.probationEndDate}
-                  onChange={(e) => setForm({ ...form, probationEndDate: e.target.value })}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {error && <p className="text-xs text-rose-400 mb-4 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">{error}</p>}
-        <div className="flex justify-end gap-2 mt-2">
-          <button type="button" onClick={onClose}
-            className="px-4 py-2 text-sm text-white/50 border border-white/[0.08] rounded-xl hover:bg-white/[0.05] hover:text-white/80 transition-colors">
-            Cancel
-          </button>
-          <button type="submit" disabled={loading}
-            className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-xl hover:bg-indigo-500 disabled:opacity-50 transition-colors shadow-lg shadow-indigo-600/20">
-            {loading ? "Saving…" : "Save user"}
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-// ─── Change Password Modal ────────────────────────────────────────────────────
-
-function ChangePasswordModal({ open, onClose, onSave }: {
-  open: boolean; onClose: () => void;
-  onSave: (payload: ChangePasswordPayload) => Promise<void>;
-}) {
-  const [oldPassword, setOldPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => { setOldPassword(""); setNewPassword(""); setError(""); }, [open]);
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(""); setLoading(true);
-    try { await onSave({ oldPassword, newPassword }); onClose(); }
-    catch (err: unknown) { setError(err instanceof Error ? err.message : "Failed to change password"); }
-    finally { setLoading(false); }
-  }
-
-  return (
-    <Modal open={open} onClose={onClose}>
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-base font-semibold text-white/90">Change password</h2>
-        <button onClick={onClose} className="text-white/30 hover:text-white/70 transition-colors">
-          <Icon d={ICONS.close} />
-        </button>
-      </div>
-      <form onSubmit={handleSubmit}>
-        <FormField label="Current password">
-          <input className={inputClass} type="password" value={oldPassword}
-            onChange={(e) => setOldPassword(e.target.value)} required />
-        </FormField>
-        <FormField label="New password">
-          <input className={inputClass} type="password" value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)} required minLength={8} />
-        </FormField>
-        {error && <p className="text-xs text-rose-400 mb-4 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">{error}</p>}
-        <div className="flex justify-end gap-2 mt-2">
-          <button type="button" onClick={onClose}
-            className="px-4 py-2 text-sm text-white/50 border border-white/[0.08] rounded-xl hover:bg-white/[0.05] hover:text-white/80 transition-colors">
-            Cancel
-          </button>
-          <button type="submit" disabled={loading}
-            className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-xl hover:bg-indigo-500 disabled:opacity-50 transition-colors shadow-lg shadow-indigo-600/20">
-            {loading ? "Changing…" : "Change"}
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-// ─── Delete Confirm Modal ─────────────────────────────────────────────────────
-
-function DeleteModal({ open, onClose, onConfirm, userName }: {
-  open: boolean; onClose: () => void;
-  onConfirm: () => Promise<void>; userName: string;
-}) {
-  const [loading, setLoading] = useState(false);
-
-  async function handleDelete() {
-    setLoading(true);
-    await onConfirm();
-    setLoading(false);
-    onClose();
-  }
-
-  return (
-    <Modal open={open} onClose={onClose}>
-      <div className="flex items-center gap-3 mb-4">
-        <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center flex-shrink-0">
-          <Icon d={ICONS.trash} className="w-5 h-5 text-rose-400" />
-        </div>
-        <h2 className="text-base font-semibold text-white/90">Delete user?</h2>
-      </div>
-      <p className="text-sm text-white/40 mb-6 leading-relaxed">
-        Are you sure you want to delete <span className="text-white/70 font-medium">{userName}</span>?
-        This action cannot be undone.
-      </p>
-      <div className="flex justify-end gap-2">
-        <button onClick={onClose}
-          className="px-4 py-2 text-sm text-white/50 border border-white/[0.08] rounded-xl hover:bg-white/[0.05] hover:text-white/80 transition-colors">
-          Cancel
-        </button>
-        <button onClick={handleDelete} disabled={loading}
-          className="px-4 py-2 text-sm bg-red-600 text-white rounded-xl hover:bg-red-500 disabled:opacity-50 transition-colors shadow-lg shadow-red-600/20">
-          {loading ? "Deleting…" : "Delete"}
-        </button>
-      </div>
-    </Modal>
-  );
-}
-
-// ─── Stat Card ────────────────────────────────────────────────────────────────
-
-function StatCard({ label, value, accent }: { label: string; value: number; accent: string }) {
-  return (
-    <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 hover:bg-white/[0.05] transition-colors">
-      <p className="text-[11px] font-medium text-white/35 uppercase tracking-wider mb-2">{label}</p>
-      <p className={`text-2xl font-semibold ${accent}`}>{value}</p>
+    <div className="flex gap-2">
+      <input
+        id={id}
+        type="text"
+        autoComplete="off"
+        spellCheck={false}
+        className={`${inputClass} font-mono`}
+        value={value}
+        minLength={8}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="At least 8 characters"
+      />
+      <button type="button" onClick={() => onChange(generatePassword())} title="Generate a password" aria-label="Generate a password" className="shrink-0 px-3 rounded-xl border border-[#2A2D45] text-white/60 hover:text-white hover:bg-white/5">
+        <RefreshCw size={15} />
+      </button>
+      <button type="button" onClick={copy} disabled={!value} title="Copy" aria-label="Copy password" className="shrink-0 px-3 rounded-xl border border-[#2A2D45] text-white/60 hover:text-white hover:bg-white/5 disabled:opacity-40">
+        {copied ? <Check size={15} className="text-emerald-300" /> : <Copy size={15} />}
+      </button>
     </div>
   );
 }
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
+// ─── add / edit ──────────────────────────────────────────────────────────────
 
-export default function UserManagementPage() {
-  const [users, setUsers] = useState<UserDTO[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
+function UserForm({
+  user,
+  isSelf,
+  onClose,
+  onSaved,
+}: {
+  user: User | null;
+  isSelf: boolean;
+  onClose: () => void;
+  onSaved: (u: User, created: boolean) => void;
+}) {
+  const [name, setName] = useState(user?.name ?? "");
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [password, setPassword] = useState(() => (user ? "" : generatePassword()));
+  const [role, setRole] = useState<Role>(user?.role ?? "EMPLOYEE");
+  const [probationStatus, setProbationStatus] = useState(user?.probationStatus ?? "");
+  const [probationStart, setProbationStart] = useState((user?.probationStartDate ?? "").slice(0, 10));
+  const [probationEnd, setProbationEnd] = useState((user?.probationEndDate ?? "").slice(0, 10));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const [showForm, setShowForm] = useState(false);
-  const [editUser, setEditUser] = useState<UserDTO | null>(null);
-  const [showPw, setShowPw] = useState(false);
-  const [pwUserId, setPwUserId] = useState<number | null>(null);
-  const [showDel, setShowDel] = useState(false);
-  const [delUser, setDelUser] = useState<UserDTO | null>(null);
-
-  async function fetchUsers() {
-    setLoading(true);
-    try { setUsers(await userApi.getAll()); }
-    catch (err) { console.error("Failed to fetch users:", err); }
-    finally { setLoading(false); }
-  }
-
-  useEffect(() => { fetchUsers(); }, []);
-
-  async function handleSave(data: CreateUserPayload | Partial<UserDTO>) {
-    if (editUser) {
-      const updated = await userApi.update(editUser.id, data as Partial<UserDTO>);
-      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
-    } else {
-      const created = await userApi.create(data as CreateUserPayload);
-      setUsers((prev) => [...prev, created]);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !email.trim()) return setError("Enter a name and an email.");
+    if (!user && password.length < 8) return setError("The password must be at least 8 characters.");
+    if (probationStart && probationEnd && probationEnd < probationStart) return setError("Probation end date must be after the start date.");
+    setSaving(true);
+    setError(null);
+    const body: Record<string, unknown> = { name: name.trim(), email: email.trim().toLowerCase(), role };
+    if (!user) body.password = password;
+    if (role === "EMPLOYEE" && (probationStatus || probationStart || probationEnd)) {
+      body.probationStatus = probationStatus || null;
+      body.probationStartDate = probationStart || null;
+      body.probationEndDate = probationEnd || null;
     }
-  }
-
-  async function handleDelete() {
-    if (!delUser) return;
-    await userApi.delete(delUser.id);
-    setUsers((prev) => prev.filter((u) => u.id !== delUser.id));
-  }
-
-  async function handleChangePassword(payload: ChangePasswordPayload) {
-    if (!pwUserId) return;
-    await userApi.changePassword(pwUserId, payload);
-  }
-
-  const filtered = users.filter(
-    (u) =>
-      u.name.toLowerCase().includes(search.toLowerCase()) ||
-      u.email.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const stats = {
-    total:      users.length,
-    superadmin: users.filter((u) => u.role === "SUPERADMIN").length,
-    admin:      users.filter((u) => u.role === "ADMIN").length,
-    employee:   users.filter((u) => u.role === "EMPLOYEE").length,
+    try {
+      const res = user ? await apiClient.put<User>(`/api/users/${user.id}`, body) : await apiClient.post<User>("/api/users", body);
+      onSaved(res.data, !user);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "The user could not be saved."));
+      setSaving(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#0f1117] p-6">
-      <div className="max-w-6xl mx-auto">
+    <Modal labelId="user-form-title" onClose={onClose}>
+      <ModalHeader
+        id="user-form-title"
+        title={user ? user.name : "Add user"}
+        subtitle={
+          user
+            ? [user.departmentName, user.positionTitle].filter(Boolean).join(" · ") || "No department or position yet"
+            : "They will choose their own password at first sign-in"
+        }
+        onClose={onClose}
+      />
+      <form onSubmit={submit} className="flex flex-col min-h-0">
+        <div className="px-6 py-5 space-y-4 overflow-y-auto">
+          {user && (
+            <dl className="grid grid-cols-2 gap-3 rounded-xl border border-[#2A2D45] bg-white/[0.02] px-4 py-3 text-xs">
+              <div>
+                <dt className="text-white/40">Account</dt>
+                <dd className="text-white/80 mt-0.5">
+                  {user.accountStatus === "ACTIVE" ? "Active" : user.accountStatus === "DEACTIVATED" ? `Deactivated ${fmtDay(user.deactivatedAt)}` : "Email not verified"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-white/40">Last active</dt>
+                <dd className="text-white/80 mt-0.5">{lastSeen(user.lastSeenMinutesAgo)}</dd>
+              </div>
+              <div>
+                <dt className="text-white/40">Added</dt>
+                <dd className="text-white/80 mt-0.5">{fmtDay(user.createdAt)}</dd>
+              </div>
+              <div>
+                <dt className="text-white/40">Password</dt>
+                <dd className="text-white/80 mt-0.5">{user.mustChangePassword ? "Temporary — not changed yet" : "Set by them"}</dd>
+              </div>
+            </dl>
+          )}
 
-        {/* ── Header ── */}
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-7">
+          <Field id="user-name" label="Full name">
+            <input id="user-name" autoFocus className={inputClass} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sara Khan" />
+          </Field>
+          <Field id="user-email" label="Email">
+            <input id="user-email" type="email" className={inputClass} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" />
+          </Field>
+          {!user && (
+            <Field id="user-password" label="Temporary password" hint="(share it with them privately)">
+              <PasswordWithTools id="user-password" value={password} onChange={setPassword} />
+            </Field>
+          )}
+          <Field id="user-role" label="Role" hint={isSelf ? "(you cannot change your own role)" : undefined}>
+            <select id="user-role" className={`${inputClass} [color-scheme:dark]`} value={role} disabled={isSelf} onChange={(e) => setRole(e.target.value as Role)}>
+              <option value="EMPLOYEE">Employee</option>
+              <option value="ADMIN">Admin (HR)</option>
+              <option value="SUPERADMIN">Super Admin</option>
+            </select>
+          </Field>
+
+          {role === "EMPLOYEE" && (
+            <fieldset className="rounded-xl border border-[#2A2D45] p-4 space-y-3">
+              <legend className="px-1 text-xs font-medium text-white/60">Probation (optional)</legend>
+              <Field id="user-probation-status" label="Status">
+                <select id="user-probation-status" className={`${inputClass} [color-scheme:dark]`} value={probationStatus} onChange={(e) => setProbationStatus(e.target.value)}>
+                  <option value="">Not set</option>
+                  <option value="ON_PROBATION">On probation</option>
+                  <option value="COMPLETED">Ended — awaiting HR confirmation</option>
+                  <option value="CONFIRMED">Permanent</option>
+                </select>
+              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field id="user-probation-start" label="Start">
+                  <input id="user-probation-start" type="date" className={`${inputClass} [color-scheme:dark]`} value={probationStart} onChange={(e) => setProbationStart(e.target.value)} />
+                </Field>
+                <Field id="user-probation-end" label="End">
+                  <input id="user-probation-end" type="date" className={`${inputClass} [color-scheme:dark]`} value={probationEnd} onChange={(e) => setProbationEnd(e.target.value)} />
+                </Field>
+              </div>
+            </fieldset>
+          )}
+          <ErrorNote message={error} />
+        </div>
+        <Footer>
+          <button type="button" onClick={onClose} className={btnGhost}>
+            Cancel
+          </button>
+          <button type="submit" disabled={saving} className={btnPrimary}>
+            {saving && <Loader2 size={15} className="animate-spin" />}
+            {user ? "Save changes" : "Add user"}
+          </button>
+        </Footer>
+      </form>
+    </Modal>
+  );
+}
+
+// ─── password reset ──────────────────────────────────────────────────────────
+
+function PasswordDialog({ user, onClose, onDone }: { user: User; onClose: () => void; onDone: (message: string) => void }) {
+  const [mode, setMode] = useState<"email" | "set">("email");
+  const [password, setPassword] = useState(generatePassword);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [setDone, setSetDone] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === "email") {
+        const res = await apiClient.post<{ sentTo: string }>(`/api/users/${user.id}/send-password-reset`);
+        onDone(`Reset email sent to ${res.data.sentTo}`);
+      } else {
+        if (password.length < 8) throw new Error("The password must be at least 8 characters.");
+        await apiClient.post(`/api/users/${user.id}/set-password`, { newPassword: password });
+        setSetDone(true);
+        setBusy(false);
+      }
+    } catch (err) {
+      setError(getApiErrorMessage(err, "That did not work. Please try again."));
+      setBusy(false);
+    }
+  };
+
+  if (setDone) {
+    return (
+      <Modal labelId="pw-title" onClose={() => onDone(`Temporary password set for ${user.name}`)}>
+        <ModalHeader id="pw-title" title="Temporary password set" subtitle={user.name} onClose={() => onDone(`Temporary password set for ${user.name}`)} />
+        <div className="px-6 py-5 space-y-3 text-sm text-white/65">
+          <p>Give this password to {user.name} privately (in person or by phone). They were signed out everywhere and will choose their own password when they sign in.</p>
+          <PasswordWithTools id="pw-done" value={password} onChange={() => {}} />
+        </div>
+        <Footer>
+          <button onClick={() => onDone(`Temporary password set for ${user.name}`)} className={btnPrimary}>
+            Done
+          </button>
+        </Footer>
+      </Modal>
+    );
+  }
+
+  const option = (value: "email" | "set", title: string, text: string, icon: React.ReactNode) => (
+    <label
+      className={`flex gap-3 rounded-xl border px-4 py-3 cursor-pointer transition-colors ${
+        mode === value ? "border-[#FC0175]/50 bg-[#FC0175]/[0.06]" : "border-[#2A2D45] hover:border-white/20"
+      }`}
+    >
+      <input type="radio" name="pw-mode" value={value} checked={mode === value} onChange={() => setMode(value)} className="sr-only" />
+      <span className={`mt-0.5 ${mode === value ? "text-[#FF7AB8]" : "text-white/40"}`}>{icon}</span>
+      <span>
+        <span className="block text-sm font-medium text-white/90">{title}</span>
+        <span className="block text-xs text-white/50 mt-0.5">{text}</span>
+      </span>
+    </label>
+  );
+
+  return (
+    <Modal labelId="pw-title" onClose={onClose}>
+      <ModalHeader id="pw-title" title="Reset password" subtitle={`${user.name} · ${user.email}`} onClose={onClose} />
+      <div className="px-6 py-5 space-y-3 overflow-y-auto">
+        {option("email", "Email them a reset link", "Recommended. They choose the new password themselves. The code works for 24 hours.", <Mail size={18} />)}
+        {option("set", "Set a temporary password", "If they cannot get email. You tell them the password; they must change it when they sign in.", <KeyRound size={18} />)}
+        {mode === "set" && (
+          <Field id="pw-new" label="Temporary password">
+            <PasswordWithTools id="pw-new" value={password} onChange={setPassword} />
+          </Field>
+        )}
+        <ErrorNote message={error} />
+      </div>
+      <Footer>
+        <button onClick={onClose} className={btnGhost}>
+          Cancel
+        </button>
+        <button onClick={submit} disabled={busy} className={btnPrimary}>
+          {busy && <Loader2 size={15} className="animate-spin" />}
+          {mode === "email" ? "Send reset email" : "Set password"}
+        </button>
+      </Footer>
+    </Modal>
+  );
+}
+
+// ─── deactivate / activate / delete ──────────────────────────────────────────
+
+function ConfirmDialog({
+  id,
+  icon,
+  title,
+  children,
+  confirm,
+  danger = false,
+  onConfirm,
+  onClose,
+}: {
+  id: string;
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+  confirm: string;
+  danger?: boolean;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm();
+    } catch (err) {
+      setError(getApiErrorMessage(err, "That did not work. Please try again."));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal labelId={id} onClose={onClose}>
+      <div className="px-6 pt-6 pb-2">
+        <div className="flex items-center gap-3 mb-3">
+          {icon}
+          <h2 id={id} className="text-base font-semibold text-white">
+            {title}
+          </h2>
+        </div>
+        <div className="text-sm text-white/60 leading-relaxed space-y-2">{children}</div>
+        <div className="mt-4">
+          <ErrorNote message={error} />
+        </div>
+      </div>
+      <Footer>
+        <button onClick={onClose} className={btnGhost}>
+          Cancel
+        </button>
+        <button onClick={run} disabled={busy} className={danger ? btnDanger : btnPrimary}>
+          {busy && <Loader2 size={15} className="animate-spin" />}
+          {confirm}
+        </button>
+      </Footer>
+    </Modal>
+  );
+}
+
+const iconBox = (tone: string, icon: React.ReactNode) => (
+  <div className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${tone}`}>{icon}</div>
+);
+
+function DeleteDialog({
+  user,
+  onClose,
+  onDeleted,
+  onDeactivateInstead,
+}: {
+  user: User;
+  onClose: () => void;
+  onDeleted: () => void;
+  onDeactivateInstead: () => void;
+}) {
+  const [check, setCheck] = useState<{ canDelete: boolean; history: string[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    apiClient
+      .get<{ canDelete: boolean; history: string[] }>(`/api/users/${user.id}/delete-check`)
+      .then((r) => live && setCheck(r.data))
+      .catch((err) => live && setError(getApiErrorMessage(err, "Could not check this account.")));
+    return () => {
+      live = false;
+    };
+  }, [user.id]);
+
+  if (!check) {
+    return (
+      <Modal labelId="del-title" onClose={onClose}>
+        <ModalHeader id="del-title" title={`Delete ${user.name}?`} onClose={onClose} />
+        <div className="px-6 py-8 flex justify-center">{error ? <ErrorNote message={error} /> : <Loader2 size={20} className="animate-spin text-[#FC0175]" />}</div>
+      </Modal>
+    );
+  }
+
+  if (check.history.length > 0) {
+    return (
+      <Modal labelId="del-title" onClose={onClose}>
+        <div className="px-6 pt-6 pb-2">
+          <div className="flex items-center gap-3 mb-3">
+            {iconBox("bg-amber-500/15 text-amber-300", <AlertTriangle size={18} />)}
+            <h2 id="del-title" className="text-base font-semibold text-white">
+              {user.name} has records
+            </h2>
+          </div>
+          <p className="text-sm text-white/60">Deleting this account would permanently erase:</p>
+          <ul className="mt-2 mb-3 space-y-1 text-sm text-white/80 list-disc pl-5">
+            {check.history.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+          <p className="text-sm text-white/60">
+            If {user.name} has left, <span className="text-white/85">deactivate</span> the account instead: they can no longer sign in, and
+            their records stay for payroll and reports.
+          </p>
+        </div>
+        <Footer>
+          <button onClick={onClose} className={btnGhost}>
+            Cancel
+          </button>
+          {user.accountStatus !== "DEACTIVATED" && (
+            <button onClick={onDeactivateInstead} className={btnPrimary}>
+              <Power size={15} />
+              Deactivate instead
+            </button>
+          )}
+        </Footer>
+      </Modal>
+    );
+  }
+
+  return (
+    <ConfirmDialog
+      id="del-title"
+      icon={iconBox("bg-rose-500/15 text-rose-300", <Trash2 size={18} />)}
+      title={`Delete ${user.name}?`}
+      confirm="Delete permanently"
+      danger
+      onClose={onClose}
+      onConfirm={async () => {
+        await apiClient.delete(`/api/users/${user.id}`);
+        onDeleted();
+      }}
+    >
+      <p>This account has no attendance, leave or payroll records, so nothing else is lost. This cannot be undone.</p>
+    </ConfirmDialog>
+  );
+}
+
+// ─── page ────────────────────────────────────────────────────────────────────
+
+export default function UserManagementPage() {
+  const me = useAuthStore((s) => s.user?.userId);
+  const [users, setUsers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("current");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+  const [probationFilter, setProbationFilter] = useState<ProbationFilter>("all");
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const close = useCallback(() => setDialog(null), []);
+  const closeToast = useCallback(() => setToast(null), []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await apiClient.get<User[]>("/api/users");
+      setUsers(res.data);
+    } catch (err) {
+      setLoadError(getApiErrorMessage(err, "Could not load users."));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Data fetching: state is only set after the request resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
+
+  const done = (message: string, replace?: User, removeId?: number) => {
+    if (replace) setUsers((prev) => (prev.some((u) => u.id === replace.id) ? prev.map((u) => (u.id === replace.id ? replace : u)) : [...prev, replace]));
+    if (removeId !== undefined) setUsers((prev) => prev.filter((u) => u.id !== removeId));
+    setDialog(null);
+    setToast({ message, type: "success" });
+  };
+
+  const current = users.filter((u) => u.accountStatus !== "DEACTIVATED");
+  const stats = {
+    total: current.length,
+    admins: current.filter((u) => u.role !== "EMPLOYEE").length,
+    employees: current.filter((u) => u.role === "EMPLOYEE").length,
+    probation: current.filter((u) => u.role === "EMPLOYEE" && u.probationStatus === "ON_PROBATION").length,
+    deactivated: users.length - current.length,
+  };
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return users
+      .filter((u) => (statusFilter === "all" ? true : statusFilter === "current" ? u.accountStatus !== "DEACTIVATED" : u.accountStatus === "DEACTIVATED"))
+      .filter((u) => (roleFilter === "all" ? true : roleFilter === "ADMIN" ? u.role !== "EMPLOYEE" : u.role === roleFilter))
+      .filter((u) => (probationFilter === "all" ? true : u.role === "EMPLOYEE" && u.probationStatus === probationFilter))
+      .filter((u) => !q || [u.name, u.email, u.departmentName, u.positionTitle].some((v) => v?.toLowerCase().includes(q)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [users, search, statusFilter, roleFilter, probationFilter]);
+
+  const filtersOn = search || statusFilter !== "current" || roleFilter !== "all" || probationFilter !== "all";
+  const resetFilters = () => {
+    setSearch("");
+    setStatusFilter("current");
+    setRoleFilter("all");
+    setProbationFilter("all");
+  };
+
+  const statCard = (label: string, value: number, tone: string, active: boolean, onClick: () => void) => (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      className={`text-left rounded-2xl border px-4 py-3.5 transition-colors ${
+        active ? "border-[#FC0175]/45 bg-[#FC0175]/[0.06]" : "border-[#2A2D45] bg-[#0D0F1E] hover:border-white/20"
+      }`}
+    >
+      <p className="text-[11px] font-medium uppercase tracking-wider text-white/40">{label}</p>
+      <p className={`text-2xl font-semibold mt-1 ${tone}`}>{value}</p>
+    </button>
+  );
+
+  const statusBadge = (u: User) => {
+    if (u.accountStatus === "DEACTIVATED")
+      return <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/5 text-white/50 border border-white/10">Deactivated</span>;
+    if (u.accountStatus === "UNVERIFIED")
+      return (
+        <span title="Signed up but never confirmed their email, so they cannot sign in" className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/25">
+          Not verified
+        </span>
+      );
+    return null;
+  };
+
+  const probationCell = (u: User) => {
+    if (u.role !== "EMPLOYEE" || !u.probationStatus) return <span className="text-xs text-white/25">—</span>;
+    const hint = probationHint(u);
+    const soon = u.probationStatus === "ON_PROBATION" && u.probationEndDate && daysUntil(u.probationEndDate) <= 7;
+    return (
+      <div className="min-w-0">
+        <span className={`inline-block whitespace-nowrap text-[11px] font-semibold px-2 py-0.5 rounded-full ${probationStatusBadgeClass(u.probationStatus)}`}>
+          {probationStatusShortLabel(u.probationStatus)}
+        </span>
+        {hint && <p className={`text-[11px] mt-1 whitespace-nowrap ${soon ? "text-amber-300" : "text-white/40"}`}>{hint}</p>}
+      </div>
+    );
+  };
+
+  const actions = (u: User) => {
+    const self = u.id === me;
+    const btn = "p-2 rounded-lg text-white/40 transition-colors disabled:opacity-25 disabled:pointer-events-none";
+    return (
+      <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+        <button onClick={() => setDialog({ kind: "form", user: u })} title="Edit" aria-label={`Edit ${u.name}`} className={`${btn} hover:text-white hover:bg-white/5`}>
+          <Pencil size={15} />
+        </button>
+        <button
+          onClick={() => setDialog({ kind: "password", user: u })}
+          disabled={self || u.accountStatus === "DEACTIVATED"}
+          title={self ? "Change your own password in Settings" : "Reset password"}
+          aria-label={`Reset password for ${u.name}`}
+          className={`${btn} hover:text-amber-300 hover:bg-amber-500/10`}
+        >
+          <KeyRound size={15} />
+        </button>
+        {u.accountStatus === "ACTIVE" ? (
+          <button
+            onClick={() => setDialog({ kind: "deactivate", user: u })}
+            disabled={self}
+            title={self ? "You cannot deactivate yourself" : "Deactivate (they can no longer sign in)"}
+            aria-label={`Deactivate ${u.name}`}
+            className={`${btn} hover:text-orange-300 hover:bg-orange-500/10`}
+          >
+            <Power size={15} />
+          </button>
+        ) : (
+          <button
+            onClick={() => setDialog({ kind: "activate", user: u })}
+            title={u.accountStatus === "DEACTIVATED" ? "Reactivate" : "Activate account"}
+            aria-label={`Activate ${u.name}`}
+            className={`${btn} hover:text-emerald-300 hover:bg-emerald-500/10`}
+          >
+            <UserCheck size={15} />
+          </button>
+        )}
+        <button
+          onClick={() => setDialog({ kind: "delete", user: u })}
+          disabled={self}
+          title={self ? "You cannot delete yourself" : "Delete"}
+          aria-label={`Delete ${u.name}`}
+          className={`${btn} hover:text-rose-300 hover:bg-rose-500/10`}
+        >
+          <Trash2 size={15} />
+        </button>
+      </div>
+    );
+  };
+
+  const person = (u: User) => (
+    <div className="flex items-center gap-3 min-w-0">
+      <div className={`w-9 h-9 shrink-0 rounded-full border flex items-center justify-center text-xs font-semibold ${AVATAR_STYLE[u.role]} ${u.accountStatus === "DEACTIVATED" ? "opacity-50" : ""}`}>
+        {initials(u.name)}
+      </div>
+      <div className="min-w-0">
+        <p className="flex items-center gap-2 text-white/90 font-medium">
+          <span className="truncate">{u.name}</span>
+          {u.id === me && <span className="shrink-0 text-[10px] font-semibold text-white/40">(you)</span>}
+        </p>
+        <p className="text-xs text-white/40 truncate">{u.email}</p>
+      </div>
+    </div>
+  );
+
+  const team = (u: User) =>
+    u.departmentName || u.positionTitle ? (
+      <div className="min-w-0 text-xs">
+        <p className="text-white/75 truncate">{u.positionTitle ?? "—"}</p>
+        <p className="text-white/40 truncate">{u.departmentName ?? "No department"}</p>
+      </div>
+    ) : (
+      <span className="text-xs text-white/25">{u.role === "EMPLOYEE" ? "No profile yet" : "—"}</span>
+    );
+
+  const select = "bg-[#0F1120] border border-[#2A2D45] rounded-xl px-3 py-2.5 text-sm text-white/80 [color-scheme:dark] focus:outline-none focus:border-[#FC0175]";
+
+  return (
+    <div className="min-h-screen bg-[#070918] text-[#E2E4F0]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+        {/* header */}
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-6">
           <div>
-            <h1 className="text-xl font-semibold text-white/90 tracking-tight">
-              User Management
-            </h1>
-            <p className="text-sm text-white/35 mt-0.5">
-              Manage system users, roles and credentials
-            </p>
+            <h1 className="text-2xl font-bold text-white">User Management</h1>
+            <p className="text-sm text-[#8B8FA8] mt-1">Accounts, roles and sign-in access</p>
           </div>
           <button
-            onClick={() => { setEditUser(null); setShowForm(true); }}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 text-white text-sm font-medium rounded-xl hover:bg-indigo-500 transition-colors shadow-lg shadow-indigo-600/25"
+            onClick={() => setDialog({ kind: "form", user: null })}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#FC0175] hover:bg-[#d40068] text-white text-sm font-medium shadow-lg shadow-[#FC0175]/20 transition-colors w-full sm:w-auto"
           >
-            <Icon d={ICONS.plus} className="w-4 h-4" />
+            <Plus size={16} />
             Add user
           </button>
         </div>
 
-        {/* ── Stat Cards ── */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-          <StatCard label="Total users"  value={stats.total}      accent="text-white/80" />
-          <StatCard label="Superadmins"  value={stats.superadmin} accent="text-indigo-400" />
-          <StatCard label="Admins"       value={stats.admin}      accent="text-amber-400" />
-          <StatCard label="Employees"    value={stats.employee}   accent="text-emerald-400" />
+        {/* stats double as quick filters */}
+        <div className={`grid grid-cols-2 ${stats.deactivated ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-3 mb-5`}>
+          {statCard("Active users", stats.total, "text-white", statusFilter === "current" && roleFilter === "all" && probationFilter === "all", () => {
+            setStatusFilter("current");
+            setRoleFilter("all");
+            setProbationFilter("all");
+          })}
+          {statCard("Admins", stats.admins, "text-amber-300", roleFilter === "ADMIN", () => {
+            setStatusFilter("current");
+            setRoleFilter("ADMIN");
+            setProbationFilter("all");
+          })}
+          {statCard("Employees", stats.employees, "text-emerald-300", roleFilter === "EMPLOYEE" && probationFilter === "all", () => {
+            setStatusFilter("current");
+            setRoleFilter("EMPLOYEE");
+            setProbationFilter("all");
+          })}
+          {statCard("On probation", stats.probation, "text-amber-200", probationFilter === "ON_PROBATION", () => {
+            setStatusFilter("current");
+            setRoleFilter("all");
+            setProbationFilter("ON_PROBATION");
+          })}
+          {stats.deactivated > 0 &&
+            statCard("Deactivated", stats.deactivated, "text-white/50", statusFilter === "DEACTIVATED", () => {
+              setStatusFilter("DEACTIVATED");
+              setRoleFilter("all");
+              setProbationFilter("all");
+            })}
         </div>
 
-        {/* ── Search ── */}
-        <div className="relative mb-4 max-w-sm">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/25">
-            <Icon d={ICONS.search} className="w-4 h-4" />
-          </span>
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name or email…"
-            className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/80 placeholder:text-white/25 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 focus:border-indigo-500/40 transition-colors"
-          />
+        {/* filters */}
+        <div className="flex flex-col lg:flex-row gap-3 mb-4">
+          <div className="relative flex-1 lg:max-w-sm">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
+            <input
+              type="search"
+              aria-label="Search users"
+              placeholder="Search name, email, department or position"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className={`${inputClass} pl-9`}
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 lg:flex">
+            <select aria-label="Role" className={select} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}>
+              <option value="all">All roles</option>
+              <option value="ADMIN">Admins</option>
+              <option value="EMPLOYEE">Employees</option>
+            </select>
+            <select aria-label="Probation" className={select} value={probationFilter} onChange={(e) => setProbationFilter(e.target.value as ProbationFilter)}>
+              <option value="all">Any probation</option>
+              <option value="ON_PROBATION">On probation</option>
+              <option value="COMPLETED">Awaiting confirmation</option>
+              <option value="CONFIRMED">Permanent</option>
+            </select>
+            <select aria-label="Account status" className={select} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}>
+              <option value="current">Active accounts</option>
+              <option value="DEACTIVATED">Deactivated</option>
+              <option value="all">All accounts</option>
+            </select>
+          </div>
+          {filtersOn && (
+            <button onClick={resetFilters} className="text-sm text-[#FC0175] hover:underline lg:ml-auto self-start lg:self-center">
+              Clear filters
+            </button>
+          )}
         </div>
 
-        {/* ── Table ── */}
-        <div className="bg-white/[0.02] border border-white/[0.06] rounded-2xl overflow-x-auto">
-          <table className="w-full text-sm min-w-[700px]">
-            <thead>
-              <tr className="border-b border-white/[0.06]">
-                <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-white/30 uppercase tracking-wider w-1/3">
-                  Name
-                </th>
-                <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-white/30 uppercase tracking-wider">
-                  Email
-                </th>
-                <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-white/30 uppercase tracking-wider w-32">
-                  Role
-                </th>
-                <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-white/30 uppercase tracking-wider w-28">
-                  Probation
-                </th>
-                <th className="text-left px-5 py-3.5 text-[11px] font-semibold text-white/30 uppercase tracking-wider w-28">
-                  Prob. end
-                </th>
-                <th className="text-right px-5 py-3.5 text-[11px] font-semibold text-white/30 uppercase tracking-wider w-36">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={6} className="text-center py-14 text-white/25 text-sm">
-                    Loading…
-                  </td>
-                </tr>
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="text-center py-14 text-white/25 text-sm">
-                    No users found
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((user, i) => (
-                  <tr
-                    key={user.id}
-                    className={`border-t border-white/[0.04] hover:bg-white/[0.03] transition-colors ${
-                      i === filtered.length - 1 ? "" : ""
-                    }`}
-                  >
-                    {/* Name */}
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-8 h-8 rounded-full border flex items-center justify-center text-xs font-semibold flex-shrink-0 ${AVATAR_STYLES[user.role]}`}>
-                          {getInitials(user.name)}
-                        </div>
-                        <span className="text-white/80 font-medium">{user.name}</span>
-                      </div>
-                    </td>
-
-                    {/* Email */}
-                    <td className="px-5 py-3.5 text-white/40">{user.email}</td>
-
-                    {/* Role badge */}
-                    <td className="px-5 py-3.5">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${ROLE_STYLES[user.role]}`}>
-                        {ROLE_LABEL[user.role]}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-3.5 text-xs">
-                      {user.probationStatus ? (
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${probationStatusBadgeClass(user.probationStatus)}`}
-                        >
-                          {probationStatusShortLabel(user.probationStatus)}
-                        </span>
-                      ) : (
-                        <span className="text-white/30">—</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 text-white/45 text-xs">
-                      {fmtShort(user.probationEndDate)}
-                    </td>
-
-                    {/* Actions */}
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          title="Edit user"
-                          onClick={() => { setEditUser(user); setShowForm(true); }}
-                          className="p-1.5 rounded-lg text-white/25 hover:text-indigo-400 hover:bg-indigo-500/10 border border-transparent hover:border-indigo-500/20 transition-all"
-                        >
-                          <Icon d={ICONS.edit} className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          title="Change password"
-                          onClick={() => { setPwUserId(user.id); setShowPw(true); }}
-                          className="p-1.5 rounded-lg text-white/25 hover:text-amber-400 hover:bg-amber-500/10 border border-transparent hover:border-amber-500/20 transition-all"
-                        >
-                          <Icon d={ICONS.key} className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          title="Delete user"
-                          onClick={() => { setDelUser(user); setShowDel(true); }}
-                          className="p-1.5 rounded-lg text-white/25 hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-all"
-                        >
-                          <Icon d={ICONS.trash} className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
+        {/* content */}
+        {loadError ? (
+          <div className="rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] px-6 py-12 text-center">
+            <p className="text-sm text-rose-300 mb-4">{loadError}</p>
+            <button onClick={() => void load()} className="px-4 py-2 rounded-xl text-sm bg-white/10 hover:bg-white/15 text-white">
+              Try again
+            </button>
+          </div>
+        ) : loading ? (
+          <div className="rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] divide-y divide-[#2A2D45]" aria-busy="true">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-4 px-5 py-4 animate-pulse">
+                <div className="w-9 h-9 rounded-full bg-white/[0.06]" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3 w-40 rounded bg-white/[0.08]" />
+                  <div className="h-2.5 w-56 rounded bg-white/[0.05]" />
+                </div>
+                <div className="hidden md:block h-3 w-24 rounded bg-white/[0.05]" />
+              </div>
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] px-6 py-14 text-center">
+            <p className="text-white/80 font-medium">No users match</p>
+            {filtersOn && (
+              <button onClick={resetFilters} className="text-sm text-[#FC0175] hover:underline mt-1">
+                Clear filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* desktop table */}
+            <div className="hidden lg:block rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] overflow-hidden">
+              <table className="w-full text-sm table-fixed">
+                <thead>
+                  <tr className="border-b border-[#2A2D45] text-left text-[11px] font-semibold uppercase tracking-wider text-white/35">
+                    <th className="px-5 py-3.5 w-[30%]">Person</th>
+                    <th className="px-4 py-3.5 w-[12%]">Role</th>
+                    <th className="px-4 py-3.5 w-[18%]">Position</th>
+                    <th className="px-4 py-3.5 w-[16%]">Probation</th>
+                    <th className="px-4 py-3.5 w-[11%]">Last active</th>
+                    <th className="px-4 py-3.5 w-[13%]">
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody className="divide-y divide-[#2A2D45]">
+                  {filtered.map((u) => (
+                    <tr
+                      key={u.id}
+                      onClick={() => setDialog({ kind: "form", user: u })}
+                      className={`cursor-pointer hover:bg-white/[0.025] transition-colors ${u.accountStatus === "DEACTIVATED" ? "opacity-60" : ""}`}
+                    >
+                      <td className="px-5 py-3">{person(u)}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col items-start gap-1">
+                          <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${ROLE_STYLE[u.role]}`}>{ROLE_LABEL[u.role]}</span>
+                          {statusBadge(u)}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">{team(u)}</td>
+                      <td className="px-4 py-3">{probationCell(u)}</td>
+                      <td className={`px-4 py-3 text-xs ${u.lastSeenMinutesAgo !== null && u.lastSeenMinutesAgo !== undefined && u.lastSeenMinutesAgo < 3 ? "text-emerald-300" : "text-white/45"}`}>
+                        {lastSeen(u.lastSeenMinutesAgo)}
+                      </td>
+                      <td className="px-4 py-3">{actions(u)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-        {/* ── Footer count ── */}
-        {!loading && filtered.length > 0 && (
-          <p className="text-xs text-white/20 mt-3 px-1">
-            Showing {filtered.length} of {users.length} users
-          </p>
+            {/* phone and tablet cards */}
+            <ul className="lg:hidden space-y-3" aria-label="Users">
+              {filtered.map((u) => (
+                <li
+                  key={u.id}
+                  onClick={() => setDialog({ kind: "form", user: u })}
+                  className={`rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] p-4 cursor-pointer ${u.accountStatus === "DEACTIVATED" ? "opacity-60" : ""}`}
+                >
+                  {person(u)}
+                  <div className="flex flex-wrap items-center gap-2 mt-3">
+                    <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ROLE_STYLE[u.role]}`}>{ROLE_LABEL[u.role]}</span>
+                    {statusBadge(u)}
+                    {u.role === "EMPLOYEE" && u.probationStatus && (
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${probationStatusBadgeClass(u.probationStatus)}`}>
+                        {probationStatusShortLabel(u.probationStatus)}
+                        {probationHint(u) ? ` · ${probationHint(u)}` : ""}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-end justify-between gap-3 mt-3">
+                    <div className="min-w-0 text-xs text-white/45">
+                      <p className="truncate">{[u.positionTitle, u.departmentName].filter(Boolean).join(" · ") || "No position yet"}</p>
+                      <p>{lastSeen(u.lastSeenMinutesAgo)}</p>
+                    </div>
+                    {actions(u)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-white/30 mt-3 px-1">
+              Showing {filtered.length} of {users.length} accounts · click a person to see details and edit
+            </p>
+          </>
         )}
       </div>
 
-      {/* ── Modals ── */}
-      <UserFormModal
-        open={showForm} onClose={() => setShowForm(false)}
-        onSave={handleSave} editUser={editUser}
-      />
-      <ChangePasswordModal
-        open={showPw} onClose={() => setShowPw(false)}
-        onSave={handleChangePassword}
-      />
-      <DeleteModal
-        open={showDel} onClose={() => setShowDel(false)}
-        onConfirm={handleDelete} userName={delUser?.name ?? ""}
-      />
+      {dialog?.kind === "form" && (
+        <UserForm
+          user={dialog.user}
+          isSelf={dialog.user?.id === me}
+          onClose={close}
+          onSaved={(u, created) => done(created ? `${u.name} added. Share the temporary password with them.` : `${u.name} saved`, u)}
+        />
+      )}
+      {dialog?.kind === "password" && <PasswordDialog user={dialog.user} onClose={close} onDone={(m) => done(m)} />}
+      {dialog?.kind === "deactivate" && (
+        <ConfirmDialog
+          id="deactivate-title"
+          icon={iconBox("bg-orange-500/15 text-orange-300", <Power size={18} />)}
+          title={`Deactivate ${dialog.user.name}?`}
+          confirm="Deactivate"
+          danger
+          onClose={close}
+          onConfirm={async () => {
+            const res = await apiClient.post<User>(`/api/users/${dialog.user.id}/deactivate`);
+            done(`${dialog.user.name} deactivated`, res.data);
+          }}
+        >
+          <p>They are signed out right away and can no longer sign in. They stop appearing in attendance, absences and new payroll runs.</p>
+          <p>Their attendance, leave and payroll history is kept. You can reactivate the account at any time.</p>
+        </ConfirmDialog>
+      )}
+      {dialog?.kind === "activate" && (
+        <ConfirmDialog
+          id="activate-title"
+          icon={iconBox("bg-emerald-500/15 text-emerald-300", <UserCheck size={18} />)}
+          title={dialog.user.accountStatus === "DEACTIVATED" ? `Reactivate ${dialog.user.name}?` : `Activate ${dialog.user.name}?`}
+          confirm={dialog.user.accountStatus === "DEACTIVATED" ? "Reactivate" : "Activate"}
+          onClose={close}
+          onConfirm={async () => {
+            const res = await apiClient.post<User>(`/api/users/${dialog.user.id}/activate`);
+            done(`${dialog.user.name} can sign in now`, res.data);
+          }}
+        >
+          {dialog.user.accountStatus === "DEACTIVATED" ? (
+            <p>They will be able to sign in again with their existing password.</p>
+          ) : (
+            <p>This account never confirmed its email. Activate it only if you know {dialog.user.email} belongs to this person.</p>
+          )}
+        </ConfirmDialog>
+      )}
+      {dialog?.kind === "delete" && (
+        <DeleteDialog
+          user={dialog.user}
+          onClose={close}
+          onDeleted={() => done(`${dialog.user.name} deleted`, undefined, dialog.user.id)}
+          onDeactivateInstead={() => setDialog({ kind: "deactivate", user: dialog.user })}
+        />
+      )}
+
+      {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
     </div>
   );
 }

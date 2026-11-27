@@ -120,6 +120,7 @@ export const useAuthStore = create<AuthState>()(
         localStorage.removeItem("token");
         localStorage.removeItem("refreshToken");
         localStorage.removeItem("role");
+        localStorage.removeItem("hrm-must-change-password");
         set({ token: null, user: null, isAuthenticated: false });
       },
 

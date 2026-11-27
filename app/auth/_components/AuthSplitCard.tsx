@@ -73,7 +73,7 @@ export default function AuthSplitCard({ initialMode = "login" }: AuthSplitCardPr
 
       // Clears the login cookie older versions stored. Nothing reads it.
       document.cookie = "hrm-token=; path=/; max-age=0";
-      router.push(getRedirectPath());
+      router.push(session.mustChangePassword ? "/dashboard/settings" : getRedirectPath());
     } catch (err: unknown) {
       setLoginError(getApiErrorMessage(err, "Invalid email or password. Please try again."));
     } finally {

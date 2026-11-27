@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import { getTokenExpiryMs, isTokenExpired } from "@/lib/jwtExpiry";
 import { presenceApi } from "@/services/presenceApi";
+import { MUST_CHANGE_PASSWORD_PATH, mustChangePassword } from "@/lib/mustChangePassword";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -65,6 +66,12 @@ export default function DashboardLayout({
     if (!hydrated) return;
     if (!isAuthenticated) {
       router.push("/auth/login");
+      return;
+    }
+
+    // HR chose this person's password: keep them on Settings until they pick their own.
+    if (mustChangePassword() && pathname !== MUST_CHANGE_PASSWORD_PATH) {
+      router.replace(MUST_CHANGE_PASSWORD_PATH);
       return;
     }
 
