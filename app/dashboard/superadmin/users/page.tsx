@@ -87,7 +87,7 @@ const parseDay = (s: string) => {
   return new Date(y, m - 1, d);
 };
 const fmtDay = (s?: string | null) =>
-  s ? parseDay(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+  s ? parseDay(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Not set";
 const daysUntil = (s: string) => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -306,7 +306,7 @@ function UserForm({
               </div>
               <div>
                 <dt className="text-white/40">Password</dt>
-                <dd className="text-white/80 mt-0.5">{user.mustChangePassword ? "Temporary — not changed yet" : "Set by them"}</dd>
+                <dd className="text-white/80 mt-0.5">{user.mustChangePassword ? "Temporary, not changed yet" : "Set by them"}</dd>
               </div>
             </dl>
           )}
@@ -337,7 +337,7 @@ function UserForm({
                 <select id="user-probation-status" className={`${inputClass} [color-scheme:dark]`} value={probationStatus} onChange={(e) => setProbationStatus(e.target.value)}>
                   <option value="">Not set</option>
                   <option value="ON_PROBATION">On probation</option>
-                  <option value="COMPLETED">Ended — awaiting HR confirmation</option>
+                  <option value="COMPLETED">Ended, awaiting HR confirmation</option>
                   <option value="CONFIRMED">Permanent</option>
                 </select>
               </Field>
@@ -620,6 +620,14 @@ export default function UserManagementPage() {
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const close = useCallback(() => setDialog(null), []);
   const closeToast = useCallback(() => setToast(null), []);
+  // Shown after a deactivation: a way back, and where to find the person.
+  const [undo, setUndo] = useState<User | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), 10_000);
+    return () => clearTimeout(t);
+  }, [undo]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -700,7 +708,7 @@ export default function UserManagementPage() {
   };
 
   const probationCell = (u: User) => {
-    if (u.role !== "EMPLOYEE" || !u.probationStatus) return <span className="text-xs text-white/25">—</span>;
+    if (u.role !== "EMPLOYEE" || !u.probationStatus) return <span className="text-xs text-white/30">{u.role === "EMPLOYEE" ? "Not set" : ""}</span>;
     const hint = probationHint(u);
     const soon = u.probationStatus === "ON_PROBATION" && u.probationEndDate && daysUntil(u.probationEndDate) <= 7;
     return (
@@ -781,11 +789,11 @@ export default function UserManagementPage() {
   const team = (u: User) =>
     u.departmentName || u.positionTitle ? (
       <div className="min-w-0 text-xs">
-        <p className="text-white/75 truncate">{u.positionTitle ?? "—"}</p>
+        <p className="text-white/75 truncate">{u.positionTitle ?? "No position"}</p>
         <p className="text-white/40 truncate">{u.departmentName ?? "No department"}</p>
       </div>
     ) : (
-      <span className="text-xs text-white/25">{u.role === "EMPLOYEE" ? "No profile yet" : "—"}</span>
+      <span className="text-xs text-white/25">{u.role === "EMPLOYEE" ? "No profile yet" : ""}</span>
     );
 
   const select = "bg-[#0F1120] border border-[#2A2D45] rounded-xl px-3 py-2.5 text-sm text-white/80 [color-scheme:dark] focus:outline-none focus:border-[#FC0175]";
@@ -1004,7 +1012,10 @@ export default function UserManagementPage() {
           onClose={close}
           onConfirm={async () => {
             const res = await apiClient.post<User>(`/api/users/${dialog.user.id}/deactivate`);
-            done(`${dialog.user.name} deactivated`, res.data);
+            setUsers((prev) => prev.map((u) => (u.id === res.data.id ? res.data : u)));
+            setDialog(null);
+            setToast(null);
+            setUndo(res.data);
           }}
         >
           <p>They are signed out right away and can no longer sign in. They stop appearing in attendance, absences and new payroll runs.</p>
@@ -1040,6 +1051,54 @@ export default function UserManagementPage() {
       )}
 
       {toast && <Toast message={toast.message} type={toast.type} onClose={closeToast} />}
+
+      {undo && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-[#2A2D45] bg-[#13152A] shadow-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3"
+        >
+          <p className="flex-1 text-sm text-white/85">
+            <span className="font-medium">{undo.name}</span> is deactivated. They are now listed under <span className="text-white">Deactivated</span>.
+          </p>
+          <div className="flex gap-2 shrink-0">
+            <button
+              onClick={() => {
+                setStatusFilter("DEACTIVATED");
+                setRoleFilter("all");
+                setProbationFilter("all");
+                setSearch("");
+                setUndo(null);
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white/70 border border-[#2A2D45] hover:text-white hover:bg-white/5"
+            >
+              Show
+            </button>
+            <button
+              disabled={undoing}
+              onClick={async () => {
+                setUndoing(true);
+                try {
+                  const res = await apiClient.post<User>(`/api/users/${undo.id}/activate`);
+                  setUsers((prev) => prev.map((u) => (u.id === res.data.id ? res.data : u)));
+                  setUndo(null);
+                  setToast({ message: `${res.data.name} is active again`, type: "success" });
+                } catch (err) {
+                  setToast({ message: getApiErrorMessage(err, "Could not undo. Find them under Deactivated."), type: "error" });
+                } finally {
+                  setUndoing(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FC0175] hover:bg-[#d40068] text-white disabled:opacity-50"
+            >
+              {undoing && <Loader2 size={12} className="animate-spin" />}
+              Undo
+            </button>
+            <button onClick={() => setUndo(null)} aria-label="Dismiss" className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/5">
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

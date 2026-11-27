@@ -62,15 +62,15 @@ const MAX_DESCRIPTION = 4000;
 // Common reasons, so admins don't have to type the same title every time.
 const TITLE_SUGGESTIONS: Record<NoticeType, string[]> = {
   WARNING: [
-    "Show Cause Notice – Inappropriate Workplace Behaviour",
-    "Warning – Repeated Late Arrival",
-    "Warning – Unauthorised Absence",
-    "Warning – Breach of Company Policy",
+    "Show Cause Notice: Inappropriate Workplace Behaviour",
+    "Warning: Repeated Late Arrival",
+    "Warning: Unauthorised Absence",
+    "Warning: Breach of Company Policy",
   ],
   TERMINATION: [
     "Termination of Employment",
-    "Termination – Gross Misconduct",
-    "Termination – End of Probation",
+    "Termination: Gross Misconduct",
+    "Termination: End of Probation",
   ],
 };
 
@@ -90,7 +90,7 @@ const daysFromToday = (days: number | null) => {
 
 /** "2026-11-30" as a local date (new Date("yyyy-MM-dd") would be UTC midnight). */
 const formatDay = (value?: string | null) => {
-  if (!value) return "—";
+  if (!value) return "Not set";
   const [y, m, d] = value.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 };
@@ -98,7 +98,7 @@ const formatDay = (value?: string | null) => {
 const formatDate = (value?: string | null) =>
   value
     ? new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
-    : "—";
+    : "Not set";
 
 const formatDateTime = (value?: string | null) =>
   value
@@ -109,7 +109,7 @@ const formatDateTime = (value?: string | null) =>
         hour: "numeric",
         minute: "2-digit",
       })
-    : "—";
+    : "Not set";
 
 const initials = (name?: string) =>
   name
@@ -156,9 +156,9 @@ function printNotice(notice: NoticeDto) {
 <div class="kind">${label}</div>
 <h1>${escapeHtml(notice.title)}</h1>
 <table>
-  <tr><td>Employee</td><td>${escapeHtml(notice.employeeName || "—")} (ID: ${notice.userId})</td></tr>
+  <tr><td>Employee</td><td>${escapeHtml(notice.employeeName || "Unknown employee")} (ID: ${notice.userId})</td></tr>
   <tr><td>Effective date</td><td>${escapeHtml(formatDay(notice.effectiveDate))}</td></tr>
-  <tr><td>Issued by</td><td>${escapeHtml(notice.createdByName || "—")}</td></tr>
+  <tr><td>Issued by</td><td>${escapeHtml(notice.createdByName || "Unknown")}</td></tr>
   <tr><td>Issued on</td><td>${escapeHtml(formatDateTime(notice.createdAt))}</td></tr>
   ${notice.replyDeadline ? `<tr><td>Reply by</td><td>${escapeHtml(formatDay(notice.replyDeadline))}</td></tr>` : ""}
   <tr><td>Acknowledged</td><td>${notice.acknowledgedAt ? escapeHtml(formatDateTime(notice.acknowledgedAt)) + " (in HRM)" : "Not yet"}</td></tr>
@@ -166,7 +166,7 @@ function printNotice(notice: NoticeDto) {
 <div class="body">${escapeHtml(notice.description || "")}</div>
 ${
   notice.reply
-    ? `<h2>Employee's reply <span class="when">— ${escapeHtml(formatDateTime(notice.repliedAt))}</span></h2><div class="body reply">${escapeHtml(notice.reply)}</div>`
+    ? `<h2>Employee's reply <span class="when">· ${escapeHtml(formatDateTime(notice.repliedAt))}</span></h2><div class="body reply">${escapeHtml(notice.reply)}</div>`
     : ""
 }
 <div class="sign"><div>Issued by</div><div>Employee acknowledgement</div></div>
@@ -588,7 +588,7 @@ export default function NoticesPage() {
                             {initials(notice.employeeName)}
                           </div>
                           <div className="min-w-0 hidden md:block">
-                            <p className="text-white/85 text-sm font-medium truncate">{notice.employeeName || "—"}</p>
+                            <p className="text-white/85 text-sm font-medium truncate">{notice.employeeName || "Unknown employee"}</p>
                             <p className="text-white/30 text-xs">
                               ID: {notice.userId}
                               {nth > 1 && <span className="text-amber-400/80"> · {ordinal(nth)} notice</span>}
@@ -599,7 +599,7 @@ export default function NoticesPage() {
                         {/* Title + preview */}
                         <div className="min-w-0">
                           <p className="md:hidden text-white/85 text-sm font-medium truncate">
-                            {notice.employeeName || "—"}
+                            {notice.employeeName || "Unknown employee"}
                             {nth > 1 && <span className="text-amber-400/80 text-xs font-normal"> · {ordinal(nth)} notice</span>}
                           </p>
                           <div className="flex items-center gap-2 min-w-0">
@@ -616,7 +616,7 @@ export default function NoticesPage() {
                           <ResponseBadge notice={notice} />
                           <p className="text-white/50">
                             Sent {formatDate(notice.createdAt)}
-                            <span className="text-white/30"> · {notice.createdByName || "—"}</span>
+                            <span className="text-white/30"> · {notice.createdByName || "Unknown"}</span>
                           </p>
                         </div>
 
@@ -627,7 +627,7 @@ export default function NoticesPage() {
                         <div className="md:hidden col-start-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-white/30 text-xs">
                           <ResponseBadge notice={notice} />
                           <span>
-                            Sent {formatDate(notice.createdAt)} by {notice.createdByName || "—"}
+                            Sent {formatDate(notice.createdAt)} by {notice.createdByName || "Unknown"}
                           </span>
                         </div>
                       </button>
@@ -684,7 +684,7 @@ export default function NoticesPage() {
                 <div>
                   <dt className="text-xs text-[#8B8FA8] uppercase tracking-wider">Employee</dt>
                   <dd className="mt-1 text-white/85">
-                    {selected.employeeName || "—"} <span className="text-white/35">(ID: {selected.userId})</span>
+                    {selected.employeeName || "Unknown employee"} <span className="text-white/35">(ID: {selected.userId})</span>
                   </dd>
                 </div>
                 <div>
@@ -693,7 +693,7 @@ export default function NoticesPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-[#8B8FA8] uppercase tracking-wider">Sent by</dt>
-                  <dd className="mt-1 text-white/85">{selected.createdByName || "—"}</dd>
+                  <dd className="mt-1 text-white/85">{selected.createdByName || "Unknown"}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-[#8B8FA8] uppercase tracking-wider">Sent at</dt>
@@ -731,7 +731,7 @@ export default function NoticesPage() {
                       {selected.acknowledgedAt ? (
                         <>Read and acknowledged on {formatDateTime(selected.acknowledgedAt)}</>
                       ) : (
-                        <span className="text-white/45">Not acknowledged yet — the employee hasn&apos;t confirmed reading it.</span>
+                        <span className="text-white/45">Not acknowledged yet. The employee hasn&apos;t confirmed reading it.</span>
                       )}
                     </p>
                   </div>
@@ -740,7 +740,7 @@ export default function NoticesPage() {
                       <Clock size={16} className={selected.replyOverdue ? "text-red-400 mt-0.5" : "text-white/40 mt-0.5"} />
                       <p className={selected.replyOverdue ? "text-red-300" : "text-white/75"}>
                         Reply requested by {formatDay(selected.replyDeadline)}
-                        {selected.replyOverdue && " — deadline passed without a reply"}
+                        {selected.replyOverdue && " · deadline passed without a reply"}
                       </p>
                     </div>
                   )}
@@ -907,7 +907,7 @@ export default function NoticesPage() {
                     <div className="mt-2 flex items-start gap-2 rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2 text-xs text-amber-300">
                       <FileWarning size={14} className="mt-0.5 shrink-0" />
                       <span>
-                        Already received {previousNotices.length} notice{previousNotices.length > 1 ? "s" : ""} — latest:{" "}
+                        Already received {previousNotices.length} notice{previousNotices.length > 1 ? "s" : ""}. Latest:{" "}
                         &ldquo;{previousNotices[0].title}&rdquo; on {formatDate(previousNotices[0].createdAt)}. This will be their{" "}
                         {ordinal(previousNotices.length + 1)}.
                       </span>
@@ -931,7 +931,7 @@ export default function NoticesPage() {
                     value={form.title}
                     maxLength={MAX_TITLE}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    placeholder="e.g. Show Cause Notice – Repeated Late Arrival"
+                    placeholder="e.g. Show Cause Notice: Repeated Late Arrival"
                     className={inputClass}
                   />
                   <div className="mt-2 flex flex-wrap gap-1.5">

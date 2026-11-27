@@ -189,7 +189,7 @@ export default function LeaveCalendarPage() {
 
   const title =
     view === "week"
-      ? `${fmt(from, { month: "short", day: "numeric" })} – ${fmt(to, { month: "short", day: "numeric", year: "numeric" })}`
+      ? `${fmt(from, { month: "short", day: "numeric" })} to ${fmt(to, { month: "short", day: "numeric", year: "numeric" })}`
       : fmt(anchor, { month: "long", year: "numeric" });
 
   const cellWidth = view === "week" ? "minmax(64px, 1fr)" : "minmax(26px, 1fr)";
@@ -414,7 +414,7 @@ export default function LeaveCalendarPage() {
                               <button
                                 key={l.id}
                                 onClick={() => setSelected(l)}
-                                title={`${p.name} · ${typeLabel(l.type)}${pending ? " (pending)" : ""} · ${fmtDay(l.startDate)} – ${fmtDay(l.endDate)}`}
+                                title={`${p.name} · ${typeLabel(l.type)}${pending ? " (pending)" : ""} · ${fmtDay(l.startDate)} to ${fmtDay(l.endDate)}`}
                                 className={`z-[5] my-2 mx-0.5 rounded-md px-2 text-left text-[11px] font-medium truncate transition-transform hover:scale-y-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
                                   pending ? `border border-dashed bg-transparent ${c.soft}` : `${c.bar} text-white`
                                 }`}

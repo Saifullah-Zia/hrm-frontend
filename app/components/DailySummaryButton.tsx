@@ -212,7 +212,7 @@ export default function DailySummaryButton() {
 
                   {!s.workingDay ? (
                     <p className="rounded-xl border border-[#2A2D45] px-4 py-6 text-center text-sm text-white/55">
-                      {s.dayNote} — no shift was expected. No email is sent for this day.
+                      {s.dayNote}: no shift was expected. No email is sent for this day.
                     </p>
                   ) : (
                     <>
@@ -229,13 +229,13 @@ export default function DailySummaryButton() {
                         title="Late"
                         tone="text-amber-300"
                         people={s.late}
-                        detail={(p) => `in ${p.checkIn ?? "—"}${p.minutesLate ? ` · ${p.minutesLate} min after start` : ""}`}
+                        detail={(p) => `${p.checkIn ? `in ${p.checkIn}` : "check-in time missing"}${p.minutesLate ? ` · ${p.minutesLate} min after start` : ""}`}
                       />
                       <Section
                         title="Forgot to check out"
                         tone="text-violet-300"
                         people={s.forgotCheckOut}
-                        detail={(p) => `in ${p.checkIn ?? "—"} · closed automatically`}
+                        detail={(p) => `${p.checkIn ? `in ${p.checkIn}` : "check-in time missing"} · closed automatically`}
                       />
                       <Section title="On leave" tone="text-sky-300" people={s.onLeave} detail={(p) => (p.unpaid ? "unpaid" : "")} />
                       <Section title="No attendance record" tone="text-white/60" people={s.noRecord} detail={() => "check this record"} />

@@ -269,6 +269,13 @@ const Modal = ({
   onRevealSalaryClick: () => void;
 }) => {
   const [form, setForm] = useState<EmployeeProfileDto>(profile ?? EMPTY);
+
+  // Esc closes the window, like the other dialogs.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -399,8 +406,8 @@ const Modal = ({
                   const taken = linkedUserIds.has(u.id);
                   return (
                     <option key={u.id} value={u.id} disabled={taken}>
-                      {u.name} — {u.email} (User #{u.id})
-                      {taken ? " — profile exists" : ""}
+                      {u.name} · {u.email} (User #{u.id})
+                      {taken ? " · profile exists" : ""}
                     </option>
                   );
                 })}
@@ -500,7 +507,7 @@ const Modal = ({
               disabled={isReadOnly}
               className={selectClass}
             >
-              <option value="">— None —</option>
+              <option value="">None</option>
               {departments.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -522,7 +529,7 @@ const Modal = ({
               disabled={isReadOnly}
               className={selectClass}
             >
-              <option value="">— None —</option>
+              <option value="">None</option>
               {positions
                 .filter((p) => !form.departmentId || p.departmentId === form.departmentId)
                 .map((p) => (
@@ -696,46 +703,168 @@ const Modal = ({
   );
 };
 
-// ─── Delete Confirm ────────────────────────────────────────────────────────────
-const DeleteConfirm = ({
-  onConfirm,
-  onCancel,
-  loading,
+// ─── Delete (only profiles without documents or resignations) ─────────────────
+const DeleteDialog = ({
+  profile,
+  name,
+  onClose,
+  onDeleted,
+  onStatusChanged,
 }: {
-  onConfirm: () => void;
-  onCancel: () => void;
-  loading: boolean;
-}) => (
-  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-    <div className="bg-[#0D0F1E] border border-[#2A2D45] rounded-2xl p-6 w-full max-w-sm mx-4 shadow-2xl">
-      <div className="flex items-center justify-center w-12 h-12 rounded-full bg-red-500/15 border border-red-500/30 mx-auto mb-4">
-        <Trash2 size={20} className="text-red-400" />
-      </div>
-      <h3 className="text-center text-lg font-semibold text-[#E2E4F0] mb-1">
-        Delete Profile?
-      </h3>
-      <p className="text-center text-sm text-[#8B8FA8] mb-6">
-        This action cannot be undone.
-      </p>
-      <div className="flex gap-3">
-        <button
-          onClick={onCancel}
-          className="flex-1 py-2 text-sm rounded-lg border border-[#2A2D45] text-[#8B8FA8] hover:text-white hover:border-[#FC0175] transition-all"
-        >
-          Cancel
-        </button>
-        <button
-          onClick={onConfirm}
-          disabled={loading}
-          className="flex-1 py-2 text-sm rounded-lg bg-red-500/80 hover:bg-red-500 text-white font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-60"
-        >
-          {loading && <Loader2 size={14} className="animate-spin" />}
-          Delete
-        </button>
+  profile: EmployeeProfileDto;
+  name: string;
+  onClose: () => void;
+  onDeleted: () => void;
+  onStatusChanged: (p: EmployeeProfileDto) => void;
+}) => {
+  const [check, setCheck] = useState<{ canDelete: boolean; records: string[] } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    apiClient
+      .get<{ canDelete: boolean; records: string[] }>(`/api/employee-profiles/${profile.id}/delete-check`)
+      .then((r) => live && setCheck(r.data))
+      .catch((err) => live && setError(extractErrorMessage(err, "Could not check this profile.")));
+    return () => {
+      live = false;
+    };
+  }, [profile.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const setStatus = async (status: "INACTIVE" | "TERMINATED") => {
+    setBusy(status);
+    setError(null);
+    try {
+      const res = await apiClient.patch<EmployeeProfileDto>(`/api/employee-profiles/${profile.id}/status`, { status });
+      onStatusChanged(res.data);
+    } catch (err) {
+      setError(extractErrorMessage(err, "The status could not be changed."));
+      setBusy(null);
+    }
+  };
+
+  const remove = async () => {
+    setBusy("delete");
+    setError(null);
+    try {
+      await apiClient.delete(`/api/employee-profiles/${profile.id}`);
+      onDeleted();
+    } catch (err) {
+      setError(extractErrorMessage(err, "The profile could not be deleted."));
+      setBusy(null);
+    }
+  };
+
+  const blocked = check && !check.canDelete;
+  const alreadyLeft = profile.employmentStatus === "INACTIVE" || profile.employmentStatus === "TERMINATED";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-profile-title"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md bg-[#0D0F1E] border border-[#2A2D45] rounded-2xl shadow-2xl"
+      >
+        <div className="px-6 pt-6 pb-2">
+          <div className="flex items-center gap-3 mb-3">
+            <div
+              className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${
+                blocked ? "bg-amber-500/15 text-amber-300" : "bg-red-500/15 text-red-300"
+              }`}
+            >
+              {blocked ? <AlertTriangle size={18} /> : <Trash2 size={18} />}
+            </div>
+            <h2 id="delete-profile-title" className="text-base font-semibold text-white">
+              {blocked ? `${name} has records` : `Delete ${name}'s profile?`}
+            </h2>
+          </div>
+
+          {!check && !error && (
+            <div className="flex justify-center py-6">
+              <Loader2 size={20} className="animate-spin text-[#FC0175]" />
+            </div>
+          )}
+
+          {check && blocked && (
+            <div className="text-sm text-white/60 space-y-2">
+              <p>Deleting this profile would permanently erase:</p>
+              <ul className="list-disc pl-5 text-white/80">
+                {check.records.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+              <p>
+                If {name} has left, change their status instead. Their profile, documents and history stay, and they drop out of
+                payroll.
+              </p>
+            </div>
+          )}
+
+          {check && !blocked && (
+            <div className="text-sm text-white/60 space-y-2">
+              <p>This removes the profile details: phone, CNIC, department, position, salary and probation dates. Their login account, attendance and payroll stay.</p>
+              {!alreadyLeft && <p>If {name} has left, marking them Inactive or Terminated keeps the details instead.</p>}
+            </div>
+          )}
+
+          {error && (
+            <p role="alert" className="mt-3 text-sm text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:justify-end gap-2 px-6 py-4 border-t border-[#2A2D45] mt-4">
+          <button
+            onClick={onClose}
+            className="px-4 py-2.5 text-sm text-white/60 border border-[#2A2D45] rounded-xl hover:bg-white/5 hover:text-white transition-colors"
+          >
+            Cancel
+          </button>
+          {check && !alreadyLeft && (
+            <>
+              <button
+                onClick={() => setStatus("INACTIVE")}
+                disabled={busy !== null}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-white/10 hover:bg-white/15 text-white rounded-xl disabled:opacity-50"
+              >
+                {busy === "INACTIVE" && <Loader2 size={14} className="animate-spin" />}
+                Mark Inactive
+              </button>
+              <button
+                onClick={() => setStatus("TERMINATED")}
+                disabled={busy !== null}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 rounded-xl disabled:opacity-50"
+              >
+                {busy === "TERMINATED" && <Loader2 size={14} className="animate-spin" />}
+                Mark Terminated
+              </button>
+            </>
+          )}
+          {check && !blocked && (
+            <button
+              onClick={remove}
+              disabled={busy !== null}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-red-600 hover:bg-red-500 text-white rounded-xl disabled:opacity-50"
+            >
+              {busy === "delete" && <Loader2 size={14} className="animate-spin" />}
+              Delete profile
+            </button>
+          )}
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 // ─── Salary OTP Modal ──────────────────────────────────────────────────────────
 const SalaryOtpModal = ({
@@ -927,22 +1056,53 @@ const SalaryOtpModal = ({
   );
 };
 
+// ─── List helpers ──────────────────────────────────────────────────────────────
+
+/** Details HR should fill for payroll, attendance and offboarding to work smoothly. */
+const REQUIRED_FIELDS: { label: string; has: (p: EmployeeProfileDto) => boolean }[] = [
+  { label: "phone", has: (p) => !!p.phone?.trim() },
+  { label: "CNIC", has: (p) => !!p.cnicNumber?.trim() },
+  { label: "department", has: (p) => !!p.departmentId },
+  { label: "position", has: (p) => !!p.positionId },
+  { label: "joining date", has: (p) => !!p.joiningDate },
+  { label: "device ID", has: (p) => p.biometricPersonId !== undefined && p.biometricPersonId !== null },
+  { label: "emergency contact", has: (p) => !!p.emergencyContactPhone?.trim() },
+];
+const missingFields = (p: EmployeeProfileDto) => REQUIRED_FIELDS.filter((f) => !f.has(p)).map((f) => f.label);
+
+/** 7140303618747 → 71403•••••••7 (all but the first five and the last digit hidden). */
+function maskCnic(cnic: string): string {
+  const digits = cnic.replace(/\D/g, "");
+  if (digits.length < 7) return "•".repeat(digits.length);
+  return `${digits.slice(0, 5)}${"•".repeat(digits.length - 6)}${digits.slice(-1)}`;
+}
+
+const parseLocalDay = (s: string) => {
+  const [y, m, d] = s.slice(0, 10).split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
+
+type StatusFilter = "ALL" | "ACTIVE" | "INACTIVE" | "TERMINATED" | "LEFT";
+type QuickFilter = "none" | "probation" | "missing" | "newThisMonth";
+
 // ─── Main Page ─────────────────────────────────────────────────────────────────
 export default function EmployeeProfilesPage() {
   const [profiles, setProfiles] = useState<EmployeeProfileDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [quick, setQuick] = useState<QuickFilter>("none");
+  const [deptFilter, setDeptFilter] = useState<string>("all");
+  const [showCnic, setShowCnic] = useState(false);
 
   // ── Salary reveal OTP state ──────────────────────────────────────────────────
   const [salaryRevealed, setSalaryRevealed] = useState(false);
   const [revealToken, setRevealToken] = useState<string | null>(null);
   const [showOtpModal, setShowOtpModal] = useState(false);
 
-  // Pagination states
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(20);
 
   const [modal, setModal] = useState<{
     open: boolean;
@@ -950,8 +1110,7 @@ export default function EmployeeProfilesPage() {
     profile: EmployeeProfileDto | null;
   }>({ open: false, mode: "create", profile: null });
 
-  const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<EmployeeProfileDto | null>(null);
   const [employeeUsers, setEmployeeUsers] = useState<SystemUser[]>([]);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [positions, setPositions] = useState<PositionOption[]>([]);
@@ -960,28 +1119,15 @@ export default function EmployeeProfilesPage() {
   const linkedUserIds = new Set(profiles.map((p) => p.userId));
 
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4500);
-    return () => clearTimeout(t);
-  }, [toast]);
-
-  useEffect(() => {
     apiClient
       .get<SystemUser[]>("/api/users")
       .then((res) => {
         const list = Array.isArray(res.data) ? res.data : [];
-        setEmployeeUsers(
-          list.filter(
-            (u) => (u.role ?? "").replace(/^ROLE_/, "").toUpperCase() === "EMPLOYEE"
-          )
-        );
+        setEmployeeUsers(list.filter((u) => (u.role ?? "").replace(/^ROLE_/, "").toUpperCase() === "EMPLOYEE"));
       })
       .catch(() => setEmployeeUsers([]));
 
-    Promise.all([
-      apiClient.get<DepartmentOption[]>("/api/departments"),
-      apiClient.get<PositionOption[]>("/api/positions"),
-    ])
+    Promise.all([apiClient.get<DepartmentOption[]>("/api/departments"), apiClient.get<PositionOption[]>("/api/positions")])
       .then(([deptRes, posRes]) => {
         setDepartments(Array.isArray(deptRes.data) ? deptRes.data : []);
         setPositions(Array.isArray(posRes.data) ? posRes.data : []);
@@ -1010,62 +1156,85 @@ export default function EmployeeProfilesPage() {
   };
 
   useEffect(() => {
+    // Loads once on open (state is set after the request resolves); later reloads are explicit.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const userById = useMemo(() => new Map(employeeUsers.map((u) => [u.id, u])), [employeeUsers]);
+  const deptName = (id?: number) => (id ? departments.find((d) => d.id === id)?.name ?? null : null);
+  const positionTitle = (id?: number) => (id ? positions.find((p) => p.id === id)?.title ?? null : null);
+  const nameOf = (p: EmployeeProfileDto) =>
+    p.firstName || p.lastName ? `${p.firstName ?? ""} ${p.lastName ?? ""}`.trim() : userById.get(p.userId)?.name || `User #${p.userId}`;
+  const onProbation = (p: EmployeeProfileDto) => {
+    const status = p.probationStatus ?? userById.get(p.userId)?.probationStatus;
+    if (status) return status === "ON_PROBATION";
+    return isOnProbation(userById.get(p.userId));
+  };
+  const now = new Date();
+  const joinedThisMonth = (p: EmployeeProfileDto) => {
+    if (!p.joiningDate) return false;
+    const d = parseLocalDay(p.joiningDate);
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+  };
+
+  const current = profiles.filter((p) => p.employmentStatus !== "INACTIVE" && p.employmentStatus !== "TERMINATED");
+  const stats = {
+    probation: current.filter(onProbation).length,
+    missing: profiles.filter((p) => missingFields(p).length > 0).length,
+    newThisMonth: profiles.filter(joinedThisMonth).length,
+    left: profiles.length - current.length,
+  };
+
   const filtered = useMemo(() => {
-    let data = [...profiles];
-    if (statusFilter !== "ALL") {
-      data = data.filter((p) => p.employmentStatus === statusFilter);
-    }
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      data = data.filter(
-        (p) =>
-          String(p.userId).includes(q) ||
-          (p.firstName ?? "").toLowerCase().includes(q) ||
-          (p.lastName ?? "").toLowerCase().includes(q) ||
-          `${p.firstName ?? ""} ${p.lastName ?? ""}`.toLowerCase().includes(q) ||
-          p.phone?.toLowerCase().includes(q) ||
-          p.cnicNumber?.toLowerCase().includes(q) ||
-          p.address?.toLowerCase().includes(q)
-      );
-    }
-    return data.sort((a, b) =>
-      `${a.firstName ?? ""} ${a.lastName ?? ""}`.localeCompare(
-        `${b.firstName ?? ""} ${b.lastName ?? ""}`,
-        undefined,
-        { sensitivity: "base" }
+    const q = search.trim().toLowerCase();
+    return profiles
+      .filter((p) => {
+        const status = p.employmentStatus ?? "ACTIVE";
+        if (statusFilter === "LEFT") return status === "INACTIVE" || status === "TERMINATED";
+        return statusFilter === "ALL" || status === statusFilter;
+      })
+      .filter((p) => (deptFilter === "all" ? true : deptFilter === "none" ? !p.departmentId : String(p.departmentId) === deptFilter))
+      .filter((p) =>
+        quick === "probation" ? onProbation(p) : quick === "missing" ? missingFields(p).length > 0 : quick === "newThisMonth" ? joinedThisMonth(p) : true
       )
-    );
-  }, [profiles, search, statusFilter]);
+      .filter((p) => {
+        if (!q) return true;
+        const digits = q.replace(/\D/g, "");
+        return (
+          [nameOf(p), userById.get(p.userId)?.email, deptName(p.departmentId), positionTitle(p.positionId), p.address, p.phone]
+            .some((v) => v?.toLowerCase().includes(q)) ||
+          String(p.userId) === q ||
+          (digits.length >= 4 && [p.cnicNumber, p.phone].some((v) => v?.replace(/\D/g, "").includes(digits)))
+        );
+      })
+      .sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { sensitivity: "base" }));
+    // nameOf, deptName and positionTitle only read the lists below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profiles, search, statusFilter, deptFilter, quick, employeeUsers, departments, positions]);
 
   const totalElements = filtered.length;
-  const totalPages = Math.max(1, Math.ceil(totalElements / pageSize) || 1);
-  const pageRows = useMemo(() => {
-    const safePage = Math.min(page, totalPages - 1);
-    const start = safePage * pageSize;
-    return filtered.slice(start, start + pageSize);
-  }, [filtered, page, pageSize, totalPages]);
+  const totalPages = Math.max(1, Math.ceil(totalElements / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageRows = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
 
-  useEffect(() => {
-    if (page > totalPages - 1) setPage(Math.max(0, totalPages - 1));
-  }, [page, totalPages]);
+  const filtersOn = search || statusFilter !== "ALL" || quick !== "none" || deptFilter !== "all";
+  const resetFilters = () => {
+    setSearch("");
+    setStatusFilter("ALL");
+    setQuick("none");
+    setDeptFilter("all");
+    setPage(0);
+  };
 
   // ── CRUD handlers ──
-  // NOTE: this function now THROWS on failure (no try/catch swallow here).
-  // The Modal component is responsible for catching and displaying the error,
-  // so the modal stays open with a visible message instead of silently failing.
+  // Throws on failure so the form stays open and shows the message.
   const handleSave = async (dto: EmployeeProfileDto) => {
     let saved: EmployeeProfileDto;
-
     if (modal.mode === "create") {
-      if (!dto.userId || dto.userId <= 0) {
-        throw new Error("Select an employee account from the dropdown.");
-      }
-      if (profiles.some((p) => p.userId === dto.userId)) {
-        throw new Error("This employee already has a profile. Edit the existing one instead.");
-      }
+      if (!dto.userId || dto.userId <= 0) throw new Error("Select an employee account from the list.");
+      if (profiles.some((p) => p.userId === dto.userId)) throw new Error("This employee already has a profile. Edit the existing one instead.");
       saved = await employeeProfileApi.create(dto);
     } else if (modal.mode === "edit" && modal.profile?.id) {
       saved = await employeeProfileApi.update(modal.profile.id, dto);
@@ -1073,398 +1242,422 @@ export default function EmployeeProfilesPage() {
       throw new Error("Nothing to save.");
     }
 
-    const fresh = await employeeProfileApi.getAll().catch(() => [] as EmployeeProfileDto[]);
+    const fresh = await employeeProfileApi.getAll(revealToken ?? undefined).catch(() => [] as EmployeeProfileDto[]);
     const merged = mergeProfiles(fresh.length > 0 ? fresh : profiles, saved);
-    const isVisible = merged.some(
-      (p) =>
-        (saved.id && p.id === saved.id) ||
-        (saved.userId && p.userId === saved.userId)
-    );
-    if (!isVisible) {
-      throw new Error(
-        "Profile was saved, but it did not appear in the list. Reload the page or check the backend."
-      );
+    if (!merged.some((p) => (saved.id && p.id === saved.id) || (saved.userId && p.userId === saved.userId))) {
+      throw new Error("The profile was saved but did not appear in the list. Please reload the page.");
     }
-
     setProfiles(merged);
-    setPage(0);
-
-    setToast({
-      message: modal.mode === "create" ? "Employee profile created." : "Employee profile updated.",
-      type: "success",
-    });
+    setToast({ message: modal.mode === "create" ? "Employee profile created." : "Employee profile updated.", type: "success" });
     setModal({ open: false, mode: "create", profile: null });
   };
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      await employeeProfileApi.delete(deleteTarget);
-      setDeleteTarget(null);
-      setPage(0);
-      await loadData();
-      setToast({ message: "Employee profile deleted.", type: "success" });
-    } catch (err: unknown) {
-      setToast({
-        message: extractErrorMessage(err, "Failed to delete profile."),
-        type: "error",
-      });
-    } finally {
-      setDeleting(false);
+  const statCard = (label: string, value: number, tone: string, active: boolean, onClick: () => void, hint?: string) => (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      title={hint}
+      className={`text-left rounded-2xl border px-4 py-3.5 transition-colors ${
+        active ? "border-[#FC0175]/45 bg-[#FC0175]/[0.06]" : "border-[#2A2D45] bg-[#0D0F1E] hover:border-white/20"
+      }`}
+    >
+      <p className="text-[11px] font-medium uppercase tracking-wider text-white/40">{label}</p>
+      <p className={`text-2xl font-semibold mt-1 ${tone}`}>{value}</p>
+    </button>
+  );
+
+  const pick = (status: StatusFilter, q: QuickFilter) => {
+    setStatusFilter(status);
+    setQuick(q);
+    setPage(0);
+  };
+
+  const notAdded = <span className="font-sans text-xs text-white/30">Not added</span>;
+
+  const salaryToggle = () => {
+    if (salaryRevealed) {
+      setSalaryRevealed(false);
+      setRevealToken(null);
+      void loadData("");
+    } else {
+      setShowOtpModal(true);
     }
   };
 
-  // ── Stats ──
-  const stats = {
-    total: profiles.length,
-    active: profiles.filter((p) => p.employmentStatus === "ACTIVE").length,
-    inactive: profiles.filter((p) => p.employmentStatus === "INACTIVE").length,
-    terminated: profiles.filter((p) => p.employmentStatus === "TERMINATED").length,
+  const statusBadges = (p: EmployeeProfileDto) => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <StatusBadge status={p.employmentStatus} />
+      {onProbation(p) && p.employmentStatus !== "TERMINATED" && <ProbationBadge />}
+    </div>
+  );
+
+  const actions = (p: EmployeeProfileDto, name: string) => (
+    <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+      <button
+        onClick={() => setModal({ open: true, mode: "view", profile: p })}
+        className="p-2 rounded-lg text-[#8B8FA8] hover:text-white hover:bg-white/5 transition-colors"
+        title="View profile"
+        aria-label={`View ${name}`}
+      >
+        <Eye size={15} />
+      </button>
+      <button
+        onClick={() => setModal({ open: true, mode: "edit", profile: p })}
+        className="p-2 rounded-lg text-[#8B8FA8] hover:text-[#FC0175] hover:bg-[#FC0175]/10 transition-colors"
+        title="Edit profile"
+        aria-label={`Edit ${name}`}
+      >
+        <Pencil size={15} />
+      </button>
+      <button
+        onClick={() => {
+          if (!p.id) {
+            setToast({ message: "This profile has no ID. Refresh the page and try again.", type: "error" });
+            return;
+          }
+          setDeleteTarget(p);
+        }}
+        className="p-2 rounded-lg text-[#8B8FA8] hover:text-red-400 hover:bg-red-500/10 transition-colors"
+        title="Delete profile"
+        aria-label={`Delete ${name}`}
+      >
+        <Trash2 size={15} />
+      </button>
+    </div>
+  );
+
+  const missingNote = (p: EmployeeProfileDto) => {
+    const missing = missingFields(p);
+    if (missing.length === 0) return null;
+    return (
+      <p className="text-[11px] text-amber-300/90 truncate" title={`Missing: ${missing.join(", ")}`}>
+        Missing: {missing.join(", ")}
+      </p>
+    );
   };
+
+  const select =
+    "bg-[#0D0F1E] border border-[#2A2D45] rounded-xl px-3 py-2.5 text-sm text-white/80 [color-scheme:dark] focus:outline-none focus:border-[#FC0175]";
 
   return (
     <div className="min-h-screen bg-[#070918] text-[#E2E4F0]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-        {/* ── Page Header ── */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+        {/* ── Header ── */}
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-6">
           <div>
             <h1 className="text-2xl font-bold text-white">Employee Profiles</h1>
-            <p className="text-sm text-[#8B8FA8] mt-1">
-              Manage and view all employee information
-            </p>
+            <p className="text-sm text-[#8B8FA8] mt-1">Personal, job and payroll details for each employee</p>
           </div>
           <button
-            onClick={() =>
-              setModal({ open: true, mode: "create", profile: null })
-            }
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FC0175] hover:bg-[#d40068] text-white text-sm font-medium rounded-xl transition-all shadow-lg shadow-[#FC0175]/20"
+            onClick={() => setModal({ open: true, mode: "create", profile: null })}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#FC0175] hover:bg-[#d40068] text-white text-sm font-medium rounded-xl transition-colors shadow-lg shadow-[#FC0175]/20 w-full sm:w-auto"
           >
             <Plus size={16} />
             Add Profile
           </button>
         </div>
 
-        {toast && (
-        <Toast
-          message={toast.message}
-          type={toast.type}
-          onClose={() => setToast(null)}
-        />
-      )}
+        {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
-        {/* ── Stats Cards ── */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-          {[
-            {
-              label: "Total Profiles",
-              value: stats.total,
-              color: "from-[#7c003f] to-[#0D0F1E]",
-              border: "border-[#FC0175]/30",
-              text: "text-[#FC0175]",
-            },
-            {
-              label: "Active",
-              value: stats.active,
-              color: "from-[#064E3B] to-[#0D0F1E]",
-              border: "border-emerald-500/30",
-              text: "text-emerald-400",
-            },
-            {
-              label: "Inactive",
-              value: stats.inactive,
-              color: "from-[#451A03] to-[#0D0F1E]",
-              border: "border-amber-500/30",
-              text: "text-amber-400",
-            },
-            {
-              label: "Terminated",
-              value: stats.terminated,
-              color: "from-[#450A0A] to-[#0D0F1E]",
-              border: "border-red-500/30",
-              text: "text-red-400",
-            },
-          ].map((s) => (
-            <div
-              key={s.label}
-              className={`bg-gradient-to-br ${s.color} border ${s.border} rounded-2xl p-4`}
-            >
-              <p className="text-xs text-[#8B8FA8] mb-1">{s.label}</p>
-              <p className={`text-2xl font-bold ${s.text}`}>{s.value}</p>
-            </div>
-          ))}
+        {/* ── Stats double as quick filters ── */}
+        <div className={`grid grid-cols-2 ${stats.left ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-3 mb-5`}>
+          {statCard("All profiles", profiles.length, "text-white", statusFilter === "ALL" && quick === "none", () => pick("ALL", "none"))}
+          {statCard("On probation", stats.probation, "text-amber-300", quick === "probation", () => pick("ALL", "probation"))}
+          {statCard(
+            "Missing info",
+            stats.missing,
+            stats.missing ? "text-amber-200" : "text-emerald-300",
+            quick === "missing",
+            () => pick("ALL", "missing"),
+            "Profiles without phone, CNIC, department, position, joining date, device ID or emergency contact"
+          )}
+          {statCard("Joined this month", stats.newThisMonth, "text-sky-300", quick === "newThisMonth", () => pick("ALL", "newThisMonth"))}
+          {stats.left > 0 && statCard("Inactive or terminated", stats.left, "text-white/50", statusFilter === "LEFT", () => pick("LEFT", "none"))}
         </div>
 
         {/* ── Filters ── */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-5">
-          <div className="relative flex-1">
-            <Search
-              size={15}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8B8FA8]"
-            />
+        <div className="flex flex-col lg:flex-row gap-3 mb-4">
+          <div className="relative flex-1 lg:max-w-md">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8B8FA8]" />
             <input
-              type="text"
-              placeholder="Search by user ID, phone, CNIC or address..."
+              type="search"
+              aria-label="Search employees"
+              placeholder="Search name, email, department, position, phone or CNIC"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-[#0D0F1E] border border-[#2A2D45] rounded-xl pl-9 pr-4 py-2.5 text-sm text-[#E2E4F0] placeholder-[#3D4065]
-                focus:outline-none focus:border-[#FC0175] focus:ring-1 focus:ring-[#FC0175]/20 transition-all"
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(0);
+              }}
+              className="w-full bg-[#0D0F1E] border border-[#2A2D45] rounded-xl pl-9 pr-4 py-2.5 text-sm text-[#E2E4F0] placeholder-[#5A5E80] focus:outline-none focus:border-[#FC0175] focus:ring-1 focus:ring-[#FC0175]/20"
             />
           </div>
-          <div className="flex flex-wrap gap-2">
-            {["ALL", "ACTIVE", "INACTIVE", "TERMINATED"].map((s) => (
-              <button
-                key={s}
-                onClick={() => setStatusFilter(s)}
-                className={`px-3 py-2 text-xs font-medium rounded-xl border transition-all ${statusFilter === s
-                    ? "bg-[#FC0175] border-[#FC0175] text-white"
-                    : "bg-[#0D0F1E] border-[#2A2D45] text-[#8B8FA8] hover:border-[#FC0175] hover:text-white"
-                  }`}
-              >
-                {s === "ALL" ? "All" : s.charAt(0) + s.slice(1).toLowerCase()}
-              </button>
-            ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 lg:flex">
+            <select
+              aria-label="Department"
+              className={select}
+              value={deptFilter}
+              onChange={(e) => {
+                setDeptFilter(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="all">All departments</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+              <option value="none">No department</option>
+            </select>
+            <select
+              aria-label="Employment status"
+              className={select}
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as StatusFilter);
+                setPage(0);
+              }}
+            >
+              <option value="ALL">Any status</option>
+              <option value="ACTIVE">Active</option>
+              <option value="INACTIVE">Inactive</option>
+              <option value="TERMINATED">Terminated</option>
+            </select>
           </div>
+          {filtersOn && (
+            <button onClick={resetFilters} className="text-sm text-[#FC0175] hover:underline self-start lg:self-center lg:ml-auto">
+              Clear filters
+            </button>
+          )}
         </div>
 
-        {/* ── Table ── */}
-        <div className="bg-[#0D0F1E] border border-[#2A2D45] rounded-2xl overflow-hidden">
-          {/* Body / Table wrapper */}
-          {loading ? (
-            <div className="flex items-center justify-center py-20 gap-2 text-[#8B8FA8]">
-              <Loader2 size={20} className="animate-spin text-[#FC0175]" />
-              <span className="text-sm">Loading profiles...</span>
-            </div>
-          ) : error ? (
-            <div className="flex flex-col items-center justify-center py-20 gap-2">
-              <AlertTriangle size={24} className="text-red-400" />
-              <p className="text-sm text-red-400">{error}</p>
-              <button
-                onClick={() => loadData()}
-                className="mt-2 text-xs text-[#FC0175] hover:underline"
-              >
-                Try again
-              </button>
-            </div>
-          ) : totalElements === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 gap-2">
-              <User size={32} className="text-[#2A2D45]" />
-              <p className="text-sm text-[#8B8FA8]">No profiles found</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <div className="min-w-[1000px]">
-                {/* Header */}
-                <div className="grid grid-cols-[2fr_1fr_1.2fr_1fr_1fr_1fr_1fr] gap-4 px-5 py-3 border-b border-[#2A2D45] text-xs font-semibold text-[#8B8FA8] uppercase tracking-wider">
-                  <span>Employee</span>
-                  <span>Phone</span>
-                  <span>CNIC</span>
-                  <span>Department</span>
-                  <span>Basic Salary</span>
-                  <span>Status</span>
-                  <span className="text-right">Actions</span>
+        {/* ── List ── */}
+        {loading ? (
+          <div className="rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] divide-y divide-[#1A1D35]" aria-busy="true">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-4 px-5 py-4 animate-pulse">
+                <div className="w-9 h-9 rounded-full bg-white/[0.06]" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3 w-40 rounded bg-white/[0.08]" />
+                  <div className="h-2.5 w-28 rounded bg-white/[0.05]" />
                 </div>
-
-                {pageRows.map((p, i) => (
-                  <div
-                    key={p.id ?? `user-${p.userId}`}
-                    className={`grid grid-cols-[2fr_1fr_1.2fr_1fr_1fr_1fr_1fr] gap-4 px-5 py-4 items-center
-                      hover:bg-[#111328] transition-colors ${i < pageRows.length - 1 ? "border-b border-[#1A1D35]" : ""
-                      }`}
-                  >
-                    {/* Employee */}
-                    <div className="flex items-center gap-3 min-w-0">
-                      {(() => {
-                        const uObj = employeeUsers.find((u) => u.id === p.userId);
-                        const displayName = p.firstName || p.lastName
-                          ? `${p.firstName ?? ""} ${p.lastName ?? ""}`.trim()
-                          : (uObj?.name || `User ID: ${p.userId}`);
-                        return (
-                          <>
-                            <Avatar
-                              name={displayName}
-                              picture={p.profilePicture}
-                              size="sm"
-                            />
+                <div className="hidden md:block h-3 w-24 rounded bg-white/[0.05]" />
+              </div>
+            ))}
+          </div>
+        ) : error ? (
+          <div className="rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] flex flex-col items-center justify-center py-16 gap-2">
+            <AlertTriangle size={24} className="text-red-400" />
+            <p className="text-sm text-red-400">{error}</p>
+            <button onClick={() => loadData()} className="mt-2 px-4 py-2 rounded-xl text-sm bg-white/10 hover:bg-white/15 text-white">
+              Try again
+            </button>
+          </div>
+        ) : totalElements === 0 ? (
+          <div className="rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] flex flex-col items-center justify-center py-16 gap-2">
+            <User size={32} className="text-[#2A2D45]" />
+            <p className="text-sm text-white/70">{profiles.length === 0 ? "No profiles yet" : "No profiles match"}</p>
+            {filtersOn && (
+              <button onClick={resetFilters} className="text-sm text-[#FC0175] hover:underline">
+                Clear filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* desktop table: fixed column widths keep every row lined up */}
+            <div className="hidden lg:block rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] overflow-hidden">
+              <table className="w-full table-fixed text-sm">
+                <colgroup>
+                  <col className="w-[25%]" />
+                  <col className="w-[16%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[12%]" />
+                </colgroup>
+                <thead>
+                  <tr className="border-b border-[#2A2D45] text-left text-[11px] font-semibold uppercase tracking-wider text-white/35">
+                    <th className="px-5 py-3.5">Employee</th>
+                    <th className="px-3 py-3.5">Position</th>
+                    <th className="px-3 py-3.5">Phone</th>
+                    <th className="px-3 py-3.5">
+                      <span className="inline-flex items-center gap-1.5">
+                        CNIC
+                        <button
+                          onClick={() => setShowCnic((v) => !v)}
+                          title={showCnic ? "Hide CNIC numbers" : "Show CNIC numbers"}
+                          aria-label={showCnic ? "Hide CNIC numbers" : "Show CNIC numbers"}
+                          className="p-1 rounded-md text-white/40 hover:text-[#FC0175] hover:bg-[#FC0175]/10 normal-case"
+                        >
+                          {showCnic ? <EyeOff size={12} /> : <Eye size={12} />}
+                        </button>
+                      </span>
+                    </th>
+                    <th className="px-3 py-3.5">
+                      <span className="inline-flex items-center gap-1.5">
+                        Salary
+                        <button
+                          onClick={salaryToggle}
+                          title={salaryRevealed ? "Hide salaries" : "Show salaries (needs an email code)"}
+                          aria-label={salaryRevealed ? "Hide salaries" : "Show salaries"}
+                          className="p-1 rounded-md text-white/40 hover:text-[#FC0175] hover:bg-[#FC0175]/10"
+                        >
+                          {salaryRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
+                        </button>
+                      </span>
+                    </th>
+                    <th className="px-3 py-3.5">Status</th>
+                    <th className="px-3 py-3.5">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1A1D35]">
+                  {pageRows.map((p) => {
+                    const name = nameOf(p);
+                    return (
+                      <tr
+                        key={p.id ?? `user-${p.userId}`}
+                        onClick={() => setModal({ open: true, mode: "view", profile: p })}
+                        className="cursor-pointer hover:bg-[#111328] transition-colors align-middle"
+                      >
+                        <td className="px-5 py-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="shrink-0">
+                              <Avatar name={name} picture={p.profilePicture} size="sm" />
+                            </div>
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-[#E2E4F0] truncate" title={displayName}>
-                                {displayName}
+                              <p className="font-medium text-[#E2E4F0] truncate" title={name}>
+                                {name}
                               </p>
                               <p className="text-xs text-[#8B8FA8] truncate">
                                 {p.joiningDate
-                                  ? `Joined ${new Date(p.joiningDate).toLocaleDateString(
-                                    "en-PK",
-                                    { month: "short", year: "numeric" }
-                                  )}`
-                                  : "—"}
+                                  ? `Joined ${parseLocalDay(p.joiningDate).toLocaleDateString("en-US", { month: "short", year: "numeric" })}`
+                                  : "Joining date not added"}
                               </p>
+                              {missingNote(p)}
                             </div>
-                          </>
-                        );
-                      })()}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          <p className="text-[#C2C5DA] truncate">{positionTitle(p.positionId) ?? notAdded}</p>
+                          <p className="text-xs text-white/40 truncate">{deptName(p.departmentId) ?? "No department"}</p>
+                        </td>
+                        <td className="px-3 py-3 text-[#C2C5DA] truncate">{p.phone || notAdded}</td>
+                        <td className="px-3 py-3 font-mono text-[13px] text-[#C2C5DA] truncate">
+                          {p.cnicNumber ? (showCnic ? p.cnicNumber : maskCnic(p.cnicNumber)) : notAdded}
+                        </td>
+                        <td className="px-3 py-3 truncate">
+                          {salaryRevealed ? (
+                            p.basicSalary !== undefined && p.basicSalary !== null ? (
+                              <span className="text-[#C2C5DA]">PKR {p.basicSalary.toLocaleString()}</span>
+                            ) : (
+                              notAdded
+                            )
+                          ) : (
+                            <span className="text-white/30 tracking-widest select-none" aria-label="Hidden">
+                              ••••••
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">{statusBadges(p)}</td>
+                        <td className="px-2 py-3">{actions(p, name)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* phone and tablet cards */}
+            <ul className="lg:hidden space-y-3" aria-label="Employees">
+              {pageRows.map((p) => {
+                const name = nameOf(p);
+                return (
+                  <li
+                    key={p.id ?? `user-${p.userId}`}
+                    onClick={() => setModal({ open: true, mode: "view", profile: p })}
+                    className="rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] p-4 cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="shrink-0">
+                          <Avatar name={name} picture={p.profilePicture} size="sm" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-medium text-[#E2E4F0] truncate">{name}</p>
+                          <p className="text-xs text-[#8B8FA8] truncate">
+                            {[positionTitle(p.positionId), deptName(p.departmentId)].filter(Boolean).join(" · ") || "No position yet"}
+                          </p>
+                        </div>
+                      </div>
+                      {actions(p, name)}
                     </div>
+                    <div className="mt-3 space-y-1.5">
+                      {statusBadges(p)}
+                      <p className="text-xs text-white/50">{p.phone || "Phone not added"}</p>
+                      {missingNote(p)}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
 
-                    {/* Phone */}
-                    <span className="text-sm text-[#C2C5DA] truncate">
-                      {p.phone || "—"}
-                    </span>
-
-                    {/* CNIC */}
-                    <span className="text-sm text-[#C2C5DA] font-mono truncate">
-                      {p.cnicNumber || "—"}
-                    </span>
-
-                    {/* Dept */}
-                    <span className="text-sm text-[#C2C5DA]">
-                      {p.departmentId
-                        ? departments.find((d) => d.id === p.departmentId)?.name ?? `Dept #${p.departmentId}`
-                        : "—"}
-                    </span>
-
-                    {/* Basic Salary */}
+            {/* footer */}
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-xs text-[#8B8FA8] px-1">
+              <span>
+                Showing {pageRows.length} of {totalElements}
+                {totalElements !== profiles.length ? ` (${profiles.length} profiles in total)` : ""} · click a person to open their profile
+              </span>
+              {totalElements > 10 && (
+                <div className="flex items-center gap-3 self-end sm:self-auto">
+                  <label className="flex items-center gap-1.5">
+                    <span>Rows</span>
+                    <select
+                      value={pageSize}
+                      onChange={(e) => {
+                        setPageSize(Number(e.target.value));
+                        setPage(0);
+                      }}
+                      className="rounded-lg border border-[#2A2D45] bg-[#0D0F1E] px-2 py-1 text-xs text-white/90 [color-scheme:dark] focus:outline-none"
+                    >
+                      {[10, 20, 50, 100].map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {totalPages > 1 && (
                     <div className="flex items-center gap-2">
-                      <span
-                        className="text-sm text-[#C2C5DA] truncate transition-all duration-300 select-none"
-                        style={!salaryRevealed ? { filter: "blur(6px)", userSelect: "none" } : {}}
+                      <button
+                        type="button"
+                        disabled={safePage <= 0}
+                        onClick={() => setPage(safePage - 1)}
+                        className="px-3 py-1.5 rounded-lg border border-[#2A2D45] text-white/70 hover:bg-white/[0.05] disabled:opacity-30"
                       >
-                        {p.basicSalary !== undefined && p.basicSalary !== null
-                          ? `PKR ${p.basicSalary.toLocaleString()}`
-                          : "—"}
+                        Previous
+                      </button>
+                      <span className="text-white/60">
+                        Page {safePage + 1} of {totalPages}
                       </span>
                       <button
-                        onClick={() => {
-                          if (salaryRevealed) {
-                            setSalaryRevealed(false);
-                            setRevealToken(null);
-                            void loadData("");
-                          } else {
-                            setShowOtpModal(true);
-                          }
-                        }}
-                        className="p-1 rounded-md text-[#8B8FA8] hover:text-[#FC0175] hover:bg-[#FC0175]/10 transition-all shrink-0"
-                        title={salaryRevealed ? "Hide salary" : "Reveal salary"}
+                        type="button"
+                        disabled={safePage >= totalPages - 1}
+                        onClick={() => setPage(safePage + 1)}
+                        className="px-3 py-1.5 rounded-lg border border-[#2A2D45] text-white/70 hover:bg-white/[0.05] disabled:opacity-30"
                       >
-                        {salaryRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                        Next
                       </button>
                     </div>
-
-                    {/* Status */}
-                    <div className="flex items-center gap-2">
-                      <StatusBadge status={p.employmentStatus} />
-                      {(() => {
-                        const uObj = employeeUsers.find((u) => u.id === p.userId);
-                        return isOnProbation(uObj) ? <ProbationBadge /> : null;
-                      })()}
-                    </div>
-
-                    {/* Actions */}
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        onClick={() =>
-                          setModal({ open: true, mode: "view", profile: p })
-                        }
-                        className="p-1.5 rounded-lg text-[#8B8FA8] hover:text-[#FC0175] hover:bg-[#FC0175]/10 transition-all"
-                        title="View"
-                      >
-                        <User size={15} />
-                      </button>
-                      <button
-                        onClick={() =>
-                          setModal({ open: true, mode: "edit", profile: p })
-                        }
-                        className="p-1.5 rounded-lg text-[#8B8FA8] hover:text-[#FC0175] hover:bg-[#FC0175]/10 transition-all"
-                        title="Edit"
-                      >
-                        <Pencil size={15} />
-                      </button>
-                      <button
-                        onClick={() => {
-                          if (!p.id) {
-                            setToast({
-                              message: "This profile has no ID — refresh the page and try again.",
-                              type: "error",
-                            });
-                            return;
-                          }
-                          setDeleteTarget(p.id);
-                        }}
-                        className="p-1.5 rounded-lg text-[#8B8FA8] hover:text-red-400 hover:bg-red-500/10 transition-all"
-                        title="Delete"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Footer row */}
-          {!loading && !error && (
-            <div className="px-5 py-4 border-t border-[#1A1D35] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between text-xs text-[#8B8FA8]">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <span>
-                  Showing <span className="text-white/60">{pageRows.length}</span> of{" "}
-                  <span className="text-white/60">{totalElements}</span> filtered ·{" "}
-                  <span className="text-white/60">{profiles.length}</span> total
-                </span>
-                <div className="flex items-center gap-3 border-t border-[#2A2D45] sm:border-t-0 pt-2 sm:pt-0">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Active: {stats.active}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Inactive: {stats.inactive}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-400" /> Terminated: {stats.terminated}
-                  </span>
+                  )}
                 </div>
-              </div>
-
-              <div className="flex items-center gap-3 self-end sm:self-auto">
-                <label className="flex items-center gap-1.5">
-                  <span>Rows</span>
-                  <select
-                    value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
-                      setPage(0);
-                    }}
-                    className="rounded-lg border border-[#2A2D45] bg-[#1a1d2e] px-2 py-1 text-xs text-white/90 focus:outline-none cursor-pointer"
-                  >
-                    {[10, 20, 50].map((n) => (
-                      <option key={n} value={n} className="bg-[#1a1d2e] text-white">
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={page <= 0}
-                    onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    className="px-3 py-1.5 rounded-lg border border-[#2A2D45] text-white/70 font-medium hover:bg-white/[0.05] disabled:opacity-30 disabled:cursor-not-allowed"
-                  >
-                    Previous
-                  </button>
-                  <span className="flex items-center px-1 text-white/60">
-                    Page {page + 1} / {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={page >= totalPages - 1}
-                    onClick={() => setPage((p) => p + 1)}
-                    className="px-3 py-1.5 rounded-lg border border-[#2A2D45] text-white/70 font-medium hover:bg-white/[0.05] disabled:opacity-30 disabled:cursor-not-allowed"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
 
       {/* ── Salary OTP Modal ── */}
@@ -1500,11 +1693,26 @@ export default function EmployeeProfilesPage() {
         />
       )}
 
-      {deleteTarget !== null && (
-        <DeleteConfirm
-          onConfirm={handleDelete}
-          onCancel={() => setDeleteTarget(null)}
-          loading={deleting}
+      {deleteTarget && (
+        <DeleteDialog
+          profile={deleteTarget}
+          name={nameOf(deleteTarget)}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            const name = nameOf(deleteTarget);
+            setProfiles((prev) => prev.filter((x) => x.id !== deleteTarget.id));
+            setDeleteTarget(null);
+            setToast({ message: `${name}'s profile deleted.`, type: "success" });
+          }}
+          onStatusChanged={(updated) => {
+            const name = nameOf(deleteTarget);
+            setProfiles((prev) => prev.map((x) => (x.id === updated.id ? { ...x, employmentStatus: updated.employmentStatus } : x)));
+            setDeleteTarget(null);
+            setToast({
+              message: `${name} marked ${updated.employmentStatus === "TERMINATED" ? "Terminated" : "Inactive"}. Find them under "Inactive or terminated".`,
+              type: "success",
+            });
+          }}
         />
       )}
     </div>

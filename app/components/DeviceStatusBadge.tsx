@@ -51,7 +51,7 @@ export default function DeviceStatusBadge() {
 
   let text: string;
   if (status.state === "OFFLINE") {
-    text = `Fingerprint device not sending — last contact ${ago(status.lastContactAt)}. Check its power and internet.`;
+    text = `Fingerprint device not sending. Last contact ${ago(status.lastContactAt)}. Check its power and internet.`;
   } else if (status.state === "WAITING") {
     text = `Fingerprint device: no scans yet today · last contact ${ago(status.lastContactAt)}`;
   } else if (status.state === "NEVER") {

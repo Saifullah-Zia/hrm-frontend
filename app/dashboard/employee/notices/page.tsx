@@ -32,7 +32,7 @@ function tokenUserId(): number | null {
 }
 
 const formatDate = (value?: string | null) =>
-  value ? new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+  value ? new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Not set";
 
 const formatDateTime = (value?: string | null) =>
   value
@@ -43,11 +43,11 @@ const formatDateTime = (value?: string | null) =>
         hour: "numeric",
         minute: "2-digit",
       })
-    : "—";
+    : "Not set";
 
 /** "2026-11-30" as a local date (new Date("yyyy-MM-dd") would be UTC midnight). */
 const formatDay = (value?: string | null) => {
-  if (!value) return "—";
+  if (!value) return "Not set";
   const [y, m, d] = value.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 };
@@ -217,7 +217,7 @@ function NoticeCard({ notice, onChange }: { notice: NoticeDto; onChange: (n: Not
             />
             {confirming && (
               <p role="alert" className="mt-2 text-sm text-amber-200">
-                Your reply is final — it can&apos;t be edited after sending. Send it now?
+                Your reply is final and can&apos;t be edited after sending. Send it now?
               </p>
             )}
             <div className="mt-3 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
