@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/authStore";
 import { notificationApi } from "@/services/notificationApi";
 import { announcementApi } from "@/services/announcementApi";
+import { OPEN_NOTICE_EVENT } from "@/services/noticeApi";
 import { employeeProfileApi } from "@/services/employeeProfileApi";
 import { getAvatarUrl, getUserInitials } from "@/lib/avatarUrl";
 import { useVisibleInterval } from "@/lib/useVisibleInterval";
@@ -211,6 +212,17 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
     if (isEmployee() && isAnnouncementNotificationType(notif.type)) {
       setNotifOpen(false);
       router.push("/dashboard/employee/announcements");
+      return;
+    }
+    // HR: an employee replied to a notice → open that notice.
+    if (!isEmployee() && (notif.type ?? "").toUpperCase() === "NOTICE_REPLY" && user?.role) {
+      setNotifOpen(false);
+      const noticesPath = `/dashboard/${user.role.toLowerCase()}/notices`;
+      if (window.location.pathname === noticesPath) {
+        window.dispatchEvent(new CustomEvent(OPEN_NOTICE_EVENT, { detail: notif.referenceId }));
+      } else {
+        router.push(`${noticesPath}?open=${notif.referenceId}`);
+      }
     }
   };
 
@@ -238,6 +250,7 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
     const t = (type ?? "").toUpperCase();
     if (t.includes("PAYROLL")) return "💰";
     if (t.includes("ANNOUNCEMENT")) return "📣";
+    if (t === "NOTICE_REPLY") return "💬";
     if (t.includes("NOTICE")) return "⚠️";
     switch (type) {
       case "LEAVE_REQUEST":  return "📋";
