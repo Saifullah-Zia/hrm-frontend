@@ -223,6 +223,12 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
       } else {
         router.push(`${noticesPath}?open=${notif.referenceId}`);
       }
+      return;
+    }
+    // HR: fingerprint device went offline / came back → Attendance page shows its status.
+    if (!isEmployee() && (notif.type ?? "").toUpperCase().startsWith("DEVICE_") && user?.role) {
+      setNotifOpen(false);
+      router.push(`/dashboard/${user.role.toLowerCase()}/attendance`);
     }
   };
 
@@ -251,6 +257,8 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
     if (t.includes("PAYROLL")) return "💰";
     if (t.includes("ANNOUNCEMENT")) return "📣";
     if (t === "NOTICE_REPLY") return "💬";
+    if (t === "DEVICE_OFFLINE") return "📡";
+    if (t === "DEVICE_ONLINE") return "✅";
     if (t.includes("NOTICE")) return "⚠️";
     switch (type) {
       case "LEAVE_REQUEST":  return "📋";

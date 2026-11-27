@@ -106,6 +106,7 @@ const NAV_ITEMS: Record<string, NavEntry[]> = {
       groupLabel: "Leave",
       icon: "calendar",
       children: [
+        { label: "Leave Calendar", href: "/dashboard/admin/leave-calendar", icon: "calendar" },
         { label: "Leave Approvals", href: "/dashboard/superadmin/leaves", icon: "calendar" },
         { label: "Leave policies", href: "/dashboard/superadmin/leave-policy", icon: "calendar" },
         { label: "Leave balances", href: "/dashboard/superadmin/leave-balances", icon: "chart" },
@@ -150,6 +151,7 @@ const NAV_ITEMS: Record<string, NavEntry[]> = {
       groupLabel: "Leave",
       icon: "calendar",
       children: [
+        { label: "Leave Calendar", href: "/dashboard/admin/leave-calendar", icon: "calendar" },
         { label: "Leave Approvals", href: "/dashboard/admin/leaves", icon: "calendar" },
         { label: "Leave balances", href: "/dashboard/admin/leave-balances", icon: "chart" },
       ],

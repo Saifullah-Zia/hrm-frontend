@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { loginUser, registerUser } from "@/services/authService";
@@ -33,6 +33,7 @@ export default function AuthSplitCard({ initialMode = "login" }: AuthSplitCardPr
   const [registerError, setRegisterError] = useState<string | null>(null);
   const [registerSuccess, setRegisterSuccess] = useState<string | null>(null);
   const [registerLoading, setRegisterLoading] = useState(false);
+  const registerInFlight = useRef(false);
 
   const toggleMode = (targetRegister: boolean) => {
     setIsRegisterMode(targetRegister);
@@ -95,6 +96,9 @@ export default function AuthSplitCard({ initialMode = "login" }: AuthSplitCardPr
       return;
     }
 
+    // A second click before React re-renders the disabled button must not send a second sign-up.
+    if (registerInFlight.current) return;
+    registerInFlight.current = true;
     setRegisterLoading(true);
 
     try {
@@ -104,13 +108,14 @@ export default function AuthSplitCard({ initialMode = "login" }: AuthSplitCardPr
         password: registerForm.password,
       });
 
+      // The button stays disabled until the verify page opens: clicking again would send a new code.
       setRegisterSuccess(message || "Registration successful! Please verify your email.");
       setTimeout(() => {
-        router.push(`/auth/verify-email?email=${encodeURIComponent(registerForm.email)}`);
+        router.push(`/auth/verify-email?email=${encodeURIComponent(registerForm.email.trim().toLowerCase())}`);
       }, 1600);
     } catch (err: unknown) {
       setRegisterError(getApiErrorMessage(err, "Registration failed. Please try again."));
-    } finally {
+      registerInFlight.current = false;
       setRegisterLoading(false);
     }
   };

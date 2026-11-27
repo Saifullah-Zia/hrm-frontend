@@ -1,4 +1,5 @@
 "use client";
+import DeviceStatusBadge from "@/app/components/DeviceStatusBadge";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { useAuthStore } from "@/store/authStore";
@@ -502,6 +503,7 @@ export default function AttendanceOverviewPage() {
           <div>
             <h1 className="text-2xl font-semibold text-white/90">Attendance Overview</h1>
             <p className="text-white/40 text-sm mt-1">Track and manage employee attendance</p>
+            {isAdminOrSuperAdmin() && <DeviceStatusBadge />}
           </div>
           {isAdminOrSuperAdmin() && (
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
