@@ -1,5 +1,6 @@
 "use client";
 import DeviceStatusBadge from "@/app/components/DeviceStatusBadge";
+import DailySummaryButton from "@/app/components/DailySummaryButton";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { useAuthStore } from "@/store/authStore";
@@ -507,6 +508,7 @@ export default function AttendanceOverviewPage() {
           </div>
           {isAdminOrSuperAdmin() && (
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+              <DailySummaryButton />
               {/* ── Refresh ── */}
               <button
                 onClick={handleRefresh}

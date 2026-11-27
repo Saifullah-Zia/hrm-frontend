@@ -229,6 +229,12 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
     if (!isEmployee() && (notif.type ?? "").toUpperCase().startsWith("DEVICE_") && user?.role) {
       setNotifOpen(false);
       router.push(`/dashboard/${user.role.toLowerCase()}/attendance`);
+      return;
+    }
+    // HR: the morning attendance summary → Attendance page with the summary open.
+    if (!isEmployee() && (notif.type ?? "").toUpperCase() === "ATTENDANCE_SUMMARY" && user?.role) {
+      setNotifOpen(false);
+      router.push(`/dashboard/${user.role.toLowerCase()}/attendance?summary=1`);
     }
   };
 
@@ -259,6 +265,7 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
     if (t === "NOTICE_REPLY") return "💬";
     if (t === "DEVICE_OFFLINE") return "📡";
     if (t === "DEVICE_ONLINE") return "✅";
+    if (t === "ATTENDANCE_SUMMARY") return "📊";
     if (t.includes("NOTICE")) return "⚠️";
     switch (type) {
       case "LEAVE_REQUEST":  return "📋";
