@@ -27,6 +27,8 @@ interface Summary {
   forgotCheckOut: Person[];
   onLeave: Person[];
   noRecord: Person[];
+  /** Check-in saved at a time that does not belong to this shift; HR should correct it. */
+  oddCheckIn?: Person[];
 }
 
 const iso = (d: Date) =>
@@ -239,6 +241,12 @@ export default function DailySummaryButton() {
                       />
                       <Section title="On leave" tone="text-sky-300" people={s.onLeave} detail={(p) => (p.unpaid ? "unpaid" : "")} />
                       <Section title="No attendance record" tone="text-white/60" people={s.noRecord} detail={() => "check this record"} />
+                      <Section
+                        title="Check-in time looks wrong"
+                        tone="text-rose-300"
+                        people={s.oddCheckIn ?? []}
+                        detail={(p) => `saved as ${p.checkIn ?? "unknown time"}, outside this shift`}
+                      />
                       {s.absent.length + s.late.length + s.forgotCheckOut.length === 0 && (
                         <p className="text-sm text-emerald-300">Everyone was on time and checked out. ✓</p>
                       )}

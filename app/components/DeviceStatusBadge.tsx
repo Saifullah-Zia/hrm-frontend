@@ -11,6 +11,16 @@ interface DeviceStatus {
   alertSince: string | null;
   workingDay: boolean;
   shiftStart: string | null;
+  /** Device clock minus HRM clock, from the latest scan (null if unknown). */
+  clockOffsetMinutes?: number | null;
+}
+
+function offsetText(minutes: number): string {
+  const abs = Math.abs(minutes);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  const amount = h > 0 ? `${h} ${h === 1 ? "hour" : "hours"} ${m} ${m === 1 ? "minute" : "minutes"}` : `${m} minutes`;
+  return `${amount} ${minutes < 0 ? "behind" : "ahead"}`;
 }
 
 function ago(iso: string | null): string {
@@ -60,7 +70,11 @@ export default function DeviceStatusBadge() {
     text = `Fingerprint device online · last scan ${ago(status.lastScanAt ?? status.lastContactAt)}`;
   }
 
+  const offset = status.clockOffsetMinutes;
+  const clockWrong = offset !== null && offset !== undefined && Math.abs(offset) > 10;
+
   return (
+    <div className="flex flex-col items-start gap-2">
     <div
       role="status"
       title="HR is alerted automatically if the device sends nothing during the check-in window on a working day."
@@ -68,6 +82,19 @@ export default function DeviceStatusBadge() {
     >
       <span className={`h-2 w-2 shrink-0 rounded-full ${style.dot}`} aria-hidden="true" />
       {text}
+    </div>
+    {clockWrong && (
+      <div
+        role="alert"
+        className="inline-flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100 max-w-xl"
+      >
+        <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
+        <span>
+          The fingerprint device clock is {offsetText(offset)}. HRM records every scan with its own Pakistan time, so
+          attendance stays correct. Please set the device clock (System, Time: UTC+05:00 with time sync on).
+        </span>
+      </div>
+    )}
     </div>
   );
 }
