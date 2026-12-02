@@ -43,6 +43,7 @@ export default function SuperAdminPayrollGenerationPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busyPayrollId, setBusyPayrollId] = useState<number | null>(null);
   const [generateSummary, setGenerateSummary] = useState<{ message: string; skipped: string[] } | null>(null);
+  const [recalculating, setRecalculating] = useState(false);
 
   const [showCreatePeriodModal, setShowCreatePeriodModal] = useState(false);
   const [creatingPeriod, setCreatingPeriod] = useState(false);
@@ -176,6 +177,31 @@ export default function SuperAdminPayrollGenerationPage() {
   const handleRegenerate = (payrollId: number) =>
     runRowAction(payrollId, "Failed to regenerate payroll", () => payrollApi.regeneratePayroll(payrollId));
 
+  // Works out every DRAFT again: tax on the fixed basic salary, daily rate by calendar days.
+  const handleRecalculateDrafts = async () => {
+    if (!selectedPeriod || recalculating) return;
+    try {
+      setErrorMsg(null);
+      setGenerateSummary(null);
+      setRecalculating(true);
+      const res = await payrollApi.recalculateDrafts(selectedPeriod.id);
+      const parts = [
+        res.updated === 0 ? "All drafts were already correct." : `${res.updated} draft${res.updated === 1 ? "" : "s"} updated.`,
+        res.unchanged > 0 && res.updated > 0 ? `${res.unchanged} already correct.` : "",
+        res.notDraft > 0 ? `${res.notDraft} approved or paid left as they are.` : "",
+      ].filter(Boolean);
+      setGenerateSummary({ message: `Recalculated with tax on the fixed basic salary. ${parts.join(" ")}`, skipped: [] });
+      await loadPayrolls(selectedPeriod.id);
+    } catch (error: unknown) {
+      setErrorMsg(`Failed to recalculate drafts: ${getApiErrorMessage(error, "Unknown error")}`);
+    } finally {
+      setRecalculating(false);
+    }
+  };
+
+  const outdatedCount = payrolls.filter((p) => p.outdated).length;
+  const draftCount = payrolls.filter((p) => p.status === "DRAFT").length;
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#0f1117] flex items-center justify-center">
@@ -280,6 +306,16 @@ export default function SuperAdminPayrollGenerationPage() {
                     </p>
                   </div>
                   <div className="flex gap-2">
+                    {draftCount > 0 && (
+                      <button
+                        onClick={handleRecalculateDrafts}
+                        disabled={recalculating}
+                        title="Work out every draft again: tax on the fixed basic salary, absent days at basic salary divided by calendar days"
+                        className="px-3 py-2 rounded-xl text-xs font-semibold border transition disabled:opacity-50 bg-white/[0.05] text-white/80 border-white/[0.1] hover:bg-white/[0.1]"
+                      >
+                        {recalculating ? "Recalculating..." : "Recalculate drafts"}
+                      </button>
+                    )}
                     <button
                       onClick={handleToggleLock}
                       disabled={togglingLock}
@@ -312,6 +348,21 @@ export default function SuperAdminPayrollGenerationPage() {
                   </div>
                 </div>
 
+                {outdatedCount > 0 && (
+                  <div role="status" className="flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 text-sm">
+                    <p className="flex-1">
+                      {outdatedCount} draft{outdatedCount === 1 ? " was" : "s were"} worked out with the old rules. Tax must be on the fixed basic salary, not on the days worked.
+                    </p>
+                    <button
+                      onClick={handleRecalculateDrafts}
+                      disabled={recalculating}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-100 hover:bg-amber-500/30 disabled:opacity-50 shrink-0"
+                    >
+                      {recalculating ? "Recalculating..." : "Fix now"}
+                    </button>
+                  </div>
+                )}
+
                 {payrolls.length > 0 ? (
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm min-w-[650px]">
@@ -342,6 +393,7 @@ export default function SuperAdminPayrollGenerationPage() {
                             </td>
                             <td className="px-4 py-3">
                               <StatusPill status={p.status} />
+                              {p.outdated && <span className="block mt-1 text-[11px] text-amber-400">Needs recalculating</span>}
                             </td>
                             <td className="px-4 py-3 text-right text-xs font-semibold space-x-2">
                               {p.status === "DRAFT" && (

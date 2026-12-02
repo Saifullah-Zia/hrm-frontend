@@ -32,6 +32,10 @@ export interface PayrollDTO {
   autoFbrTax?: number;
   /** HR-set FBR tax; null/undefined means automatic */
   fbrTaxOverride?: number | null;
+  /** In words: the fixed basic salary the automatic tax is worked out on */
+  taxBasis?: string;
+  /** A draft worked out with older rules; "Recalculate drafts" fixes it */
+  outdated?: boolean;
   manualDeduction?: number;
   deductionNote?: string | null;
   grossSalary?: number;
@@ -379,6 +383,11 @@ export const payrollApi = {
 
   regeneratePayroll: async (id: number): Promise<PayrollDTO> => {
     const res = await apiClient.put<PayrollDTO>(`/api/payroll/${id}/regenerate`);
+    return res.data;
+  },
+
+  recalculateDrafts: async (periodId: number): Promise<{ updated: number; unchanged: number; notDraft: number; changes: string[] }> => {
+    const res = await apiClient.post(`/api/payroll/period/${periodId}/recalculate-drafts`);
     return res.data;
   },
 

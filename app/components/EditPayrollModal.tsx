@@ -200,7 +200,8 @@ export default function EditPayrollModal({ payroll, onClose, onSuccess }: EditPa
                   disabled={!customTax}
                   className={inputClass}
                 />
-                <p className="text-[11px] text-white/30 mt-1">Automatic tax on basic salary: {rs(autoTax)}</p>
+                <p className="text-[11px] text-white/30 mt-1">Automatic tax on the fixed basic salary: {rs(autoTax)}</p>
+                {payroll.taxBasis && <p className="text-[11px] text-white/30">{payroll.taxBasis}</p>}
               </div>
               <label className="block">
                 <span className="block text-xs font-medium text-white/60 mb-1">Other deduction (PKR)</span>
