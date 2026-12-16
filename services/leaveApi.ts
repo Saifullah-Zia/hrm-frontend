@@ -191,6 +191,8 @@ export interface LeaveDto {
   status: LeaveStatus;
   userId: number;
   userName?: string;
+  /** Company employee ID; null when HR has not added it */
+  employeeCode?: string | null;
   durationDays?: number;
   attachmentUrl?: string | null;
   /** Populated on successful `POST /api/leave` apply. */

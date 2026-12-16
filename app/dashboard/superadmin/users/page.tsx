@@ -233,11 +233,13 @@ function PasswordWithTools({ id, value, onChange }: { id: string; value: string;
 function UserForm({
   user,
   isSelf,
+  canGrantSuperAdmin,
   onClose,
   onSaved,
 }: {
   user: User | null;
   isSelf: boolean;
+  canGrantSuperAdmin: boolean;
   onClose: () => void;
   onSaved: (u: User, created: boolean) => void;
 }) {
@@ -326,7 +328,7 @@ function UserForm({
             <select id="user-role" className={`${inputClass} [color-scheme:dark]`} value={role} disabled={isSelf} onChange={(e) => setRole(e.target.value as Role)}>
               <option value="EMPLOYEE">Employee</option>
               <option value="ADMIN">Admin (HR)</option>
-              <option value="SUPERADMIN">Super Admin</option>
+              {canGrantSuperAdmin && <option value="SUPERADMIN">Super Admin</option>}
             </select>
           </Field>
 
@@ -609,6 +611,10 @@ function DeleteDialog({
 
 export default function UserManagementPage() {
   const me = useAuthStore((s) => s.user?.userId);
+  const iAmSuperAdmin = useAuthStore((s) => s.user?.role?.toUpperCase() === "SUPERADMIN");
+  // Admins manage everyone except Super Admins (the server enforces this too).
+  const locked = (u: User) => u.role === "SUPERADMIN" && !iAmSuperAdmin;
+  const openForm = (u: User) => !locked(u) && setDialog({ kind: "form", user: u });
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -722,6 +728,7 @@ export default function UserManagementPage() {
   };
 
   const actions = (u: User) => {
+    if (locked(u)) return <p className="text-right text-[11px] text-white/30">Super Admin only</p>;
     const self = u.id === me;
     const btn = "p-2 rounded-lg text-white/40 transition-colors disabled:opacity-25 disabled:pointer-events-none";
     return (
@@ -935,8 +942,8 @@ export default function UserManagementPage() {
                   {filtered.map((u) => (
                     <tr
                       key={u.id}
-                      onClick={() => setDialog({ kind: "form", user: u })}
-                      className={`cursor-pointer hover:bg-white/[0.025] transition-colors ${u.accountStatus === "DEACTIVATED" ? "opacity-60" : ""}`}
+                      onClick={() => openForm(u)}
+                      className={`${locked(u) ? "" : "cursor-pointer"} hover:bg-white/[0.025] transition-colors ${u.accountStatus === "DEACTIVATED" ? "opacity-60" : ""}`}
                     >
                       <td className="px-5 py-3">{person(u)}</td>
                       <td className="px-4 py-3">
@@ -962,8 +969,8 @@ export default function UserManagementPage() {
               {filtered.map((u) => (
                 <li
                   key={u.id}
-                  onClick={() => setDialog({ kind: "form", user: u })}
-                  className={`rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] p-4 cursor-pointer ${u.accountStatus === "DEACTIVATED" ? "opacity-60" : ""}`}
+                  onClick={() => openForm(u)}
+                  className={`rounded-2xl border border-[#2A2D45] bg-[#0D0F1E] p-4 ${locked(u) ? "" : "cursor-pointer"} ${u.accountStatus === "DEACTIVATED" ? "opacity-60" : ""}`}
                 >
                   {person(u)}
                   <div className="flex flex-wrap items-center gap-2 mt-3">
@@ -997,6 +1004,7 @@ export default function UserManagementPage() {
         <UserForm
           user={dialog.user}
           isSelf={dialog.user?.id === me}
+          canGrantSuperAdmin={iAmSuperAdmin}
           onClose={close}
           onSaved={(u, created) => done(created ? `${u.name} added. Share the temporary password with them.` : `${u.name} saved`, u)}
         />

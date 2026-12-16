@@ -1,4 +1,5 @@
 import type { PayrollDTO } from "@/services/payrollApi";
+import { employeeIdForCsv } from "@/lib/employeeId";
 
 function escapeCsvField(val: string | number | null | undefined): string {
   if (val === null || val === undefined) return '""';
@@ -18,7 +19,6 @@ export function exportPayrollCsv(payrolls: PayrollDTO[], periodLabel: string): n
   }
 
   const headers = [
-    "Payroll ID",
     "Employee ID",
     "Employee Name",
     "Period / Month",
@@ -63,9 +63,8 @@ export function exportPayrollCsv(payrolls: PayrollDTO[], periodLabel: string): n
     const fbrTaxDeduction = p.fbrTaxDeduction ?? p.taxDeduction ?? 0;
 
     return [
-      p.id,
-      p.userId,
-      p.userName || `Employee ${p.userId}`,
+      employeeIdForCsv(p.employeeCode),
+      p.userName || "Name not added",
       p.month || periodLabel,
       (p.basicSalary || p.salary || 0).toFixed(2),
       (p.dailySalary || 0).toFixed(2),

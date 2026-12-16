@@ -8,6 +8,7 @@ import EditPayrollModal from "@/app/components/EditPayrollModal";
 import PayslipModal from "@/app/components/PayslipModal";
 import { openPayslipPrintView } from "@/lib/payslipExport";
 import { exportPayrollCsv } from "@/lib/payrollCsvExport";
+import { missingEmployeeIdNote } from "@/lib/employeeId";
 
 export default function SuperAdminPayrollReviewPage() {
   const { user } = useAuth();
@@ -222,7 +223,8 @@ export default function SuperAdminPayrollReviewPage() {
     }
     const label = `${selectedPeriod.month}_${selectedPeriod.year}${statusFilter !== "ALL" ? `_${statusFilter}` : ""}`;
     const count = exportPayrollCsv(targetPayrolls, label);
-    showToast(`Exported ${count} payroll record(s) to CSV file!`);
+    const noId = targetPayrolls.filter((p) => !p.employeeCode).length;
+    showToast(`Exported ${count} payroll record(s) to CSV file!${missingEmployeeIdNote(noId)}`);
   };
 
   const filteredPayrolls = payrolls.filter((p) => {

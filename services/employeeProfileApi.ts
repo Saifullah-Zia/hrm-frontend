@@ -42,6 +42,8 @@ export interface EmployeeProfileDto {
   probationStartDate?: string | null;
   probationEndDate?: string | null;
   probationStatus?: string | null;
+  /** Company employee ID typed by HR; shown on exports and payslips */
+  employeeCode?: string | null;
   biometricPersonId?: number; // Hikvision device Employee ID
   basicSalary?: number;
   createdAt?: string;
@@ -135,6 +137,9 @@ function buildProfilePayload(dto: EmployeeProfileDto): Record<string, unknown> {
     const s = optionalString(val);
     if (s) payload[key] = s;
   }
+
+  // Sent even when blank, because blank is how HR clears it. Left out, the server keeps the saved one.
+  if (typeof dto.employeeCode === "string") payload.employeeCode = dto.employeeCode.trim();
 
   const departmentId = optionalPositiveInt(dto.departmentId);
   const positionId = optionalPositiveInt(dto.positionId);

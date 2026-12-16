@@ -4,6 +4,8 @@ export interface PayrollDTO {
   id: number;
   userId: number;
   userName?: string;
+  /** Company employee ID from the employee profile */
+  employeeCode?: string | null;
   salary: number;
   bonuses: number;
   deductions: number;

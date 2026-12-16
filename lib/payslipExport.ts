@@ -332,7 +332,7 @@ export function openPayslipPrintView(p: PayrollDTO, rawEmployeeName: string) {
       <div class="avatar">${escapeHtml(initials(rawEmployeeName))}</div>
       <div>
         <p class="employee-name">${employeeName}</p>
-        <p class="employee-sub">Employee ID: ${escapeHtml(p.userId)}</p>
+        <p class="employee-sub">Employee ID: ${escapeHtml(p.employeeCode || "Not added")}</p>
       </div>
       <span class="status-pill">${statusStyle.label}</span>
     </div>

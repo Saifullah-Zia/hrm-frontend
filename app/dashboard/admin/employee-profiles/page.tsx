@@ -16,6 +16,7 @@ import {
   MapPin,
   Calendar,
   CreditCard,
+  IdCard,
   AlertTriangle,
   Building2,
   Briefcase,
@@ -229,6 +230,7 @@ const EMPTY: EmployeeProfileDto = {
   userId: 0,
   firstName: "",
   lastName: "",
+  employeeCode: "",
   phone: "",
   address: "",
   dateOfBirth: "",
@@ -453,6 +455,15 @@ const Modal = ({
             icon={<User size={13} />}
             field="lastName"
             placeholder="Last name"
+            form={form}
+            handle={handle}
+            isReadOnly={isReadOnly}
+          />
+          <Field
+            label="Employee ID"
+            icon={<IdCard size={13} />}
+            field="employeeCode"
+            placeholder="e.g. JCAT-001"
             form={form}
             handle={handle}
             isReadOnly={isReadOnly}
@@ -1060,6 +1071,7 @@ const SalaryOtpModal = ({
 
 /** Details HR should fill for payroll, attendance and offboarding to work smoothly. */
 const REQUIRED_FIELDS: { label: string; has: (p: EmployeeProfileDto) => boolean }[] = [
+  { label: "employee ID", has: (p) => !!p.employeeCode?.trim() },
   { label: "phone", has: (p) => !!p.phone?.trim() },
   { label: "CNIC", has: (p) => !!p.cnicNumber?.trim() },
   { label: "department", has: (p) => !!p.departmentId },
@@ -1203,7 +1215,7 @@ export default function EmployeeProfilesPage() {
         if (!q) return true;
         const digits = q.replace(/\D/g, "");
         return (
-          [nameOf(p), userById.get(p.userId)?.email, deptName(p.departmentId), positionTitle(p.positionId), p.address, p.phone]
+          [nameOf(p), p.employeeCode, userById.get(p.userId)?.email, deptName(p.departmentId), positionTitle(p.positionId), p.address, p.phone]
             .some((v) => v?.toLowerCase().includes(q)) ||
           String(p.userId) === q ||
           (digits.length >= 4 && [p.cnicNumber, p.phone].some((v) => v?.replace(/\D/g, "").includes(digits)))
@@ -1382,7 +1394,7 @@ export default function EmployeeProfilesPage() {
             <input
               type="search"
               aria-label="Search employees"
-              placeholder="Search name, email, department, position, phone or CNIC"
+              placeholder="Search name, employee ID, email, department, position, phone or CNIC"
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -1532,6 +1544,9 @@ export default function EmployeeProfilesPage() {
                               <p className="font-medium text-[#E2E4F0] truncate" title={name}>
                                 {name}
                               </p>
+                              {p.employeeCode && (
+                                <p className="text-xs text-[#C2C5DA] truncate" title={p.employeeCode}>ID {p.employeeCode}</p>
+                              )}
                               <p className="text-xs text-[#8B8FA8] truncate">
                                 {p.joiningDate
                                   ? `Joined ${parseLocalDay(p.joiningDate).toLocaleDateString("en-US", { month: "short", year: "numeric" })}`

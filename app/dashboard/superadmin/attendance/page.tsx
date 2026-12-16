@@ -9,6 +9,7 @@ import { attendanceApi, AttendanceDTO } from "@/services/attendanceApi";
 import apiClient from "@/lib/apiClient";
 import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import { exportMonthlyAttendanceCsv } from "@/lib/attendanceExport";
+import { missingEmployeeIdNote } from "@/lib/employeeId";
 import {
   getUsersWithPermissions,
   setWebCheckInAccess,
@@ -20,7 +21,7 @@ import { hasRealCheckIn, hasRealCheckOut } from "@/lib/officeHours";
 
 /* ─── types ─────────────────────────────────────────────────────────────────── */
 
-type SystemUser = { id: number; name: string; email: string; role: string; designation?: string };
+type SystemUser = { id: number; name: string; email: string; role: string; positionTitle?: string | null; employeeCode?: string | null };
 
 /* ─── constants ─────────────────────────────────────────────────────────────── */
 
@@ -325,7 +326,7 @@ export default function AttendanceOverviewPage() {
         const matchStatus = statusFilter === "ALL" || r.status === statusFilter;
 
         // ID filter
-        const matchId = idSearch === "" || String(r.userId).includes(idSearch.trim());
+        const matchId = idSearch === "" || (userMap.get(Number(r.userId))?.employeeCode ?? "").toLowerCase().includes(idSearch.trim().toLowerCase());
 
         // Name filter — look up the user name from the map
         const userName = userMap.get(Number(r.userId))?.name ?? "";
@@ -397,9 +398,10 @@ export default function AttendanceOverviewPage() {
       const count = exportMonthlyAttendanceCsv({
         month,
         records: monthlyRecords,
-        users: trackedUsers,
+        users: trackedUsers.map((u) => ({ ...u, designation: u.positionTitle ?? "" })),
       });
-      setToast({ message: `Exported ${count} record(s) for ${month}.`, type: "success" });
+      const noId = trackedUsers.filter((u) => !u.employeeCode).length;
+      setToast({ message: `Exported ${count} record(s) for ${month}.${missingEmployeeIdNote(noId)}`, type: "success" });
     } catch {
       setToast({ message: "Could not export attendance CSV.", type: "error" });
     } finally {
@@ -716,7 +718,7 @@ export default function AttendanceOverviewPage() {
                         className="w-4 h-4 rounded border-white/20 bg-white/5 accent-amber-500 shrink-0"
                       />
                       <span className="text-white/80 text-sm truncate">{u.name}</span>
-                      <span className="text-white/30 text-xs shrink-0">#{u.id}</span>
+                      {u.employeeCode && <span className="text-white/30 text-xs shrink-0">{u.employeeCode}</span>}
                     </label>
                   ))
                 )}
@@ -842,7 +844,7 @@ export default function AttendanceOverviewPage() {
               <input
                 type="text" value={idSearch}
                 onChange={e => setIdSearch(e.target.value)}
-                placeholder="User ID..."
+                placeholder="Employee ID"
                 className="w-full bg-[#13151e] border border-white/[0.08] rounded-xl pl-9 pr-4 py-2.5 text-white/90 text-sm placeholder:text-white/25 focus:outline-none focus:border-indigo-500/50 transition-colors"
               />
             </div>
@@ -932,7 +934,7 @@ export default function AttendanceOverviewPage() {
               <table className="w-full min-w-[720px]">
                 <thead>
                   <tr className="border-b border-white/[0.06]">
-                    {["Employee", "User ID", "Date", "Status", "Check In", "Check Out", isAdminOrSuperAdmin() ? "Actions" : ""].map(h => (
+                    {["Employee", "Employee ID", "Date", "Status", "Check In", "Check Out", isAdminOrSuperAdmin() ? "Actions" : ""].map(h => (
                       <th key={h} className="px-5 py-3.5 text-left text-xs font-medium text-white/30 uppercase tracking-wider whitespace-nowrap">
                         {h}
                       </th>
@@ -961,7 +963,9 @@ export default function AttendanceOverviewPage() {
                           </div>
                         </td>
                         <td className="px-5 py-4">
-                          <span className="text-white/50 text-sm font-mono">#{record.userId}</span>
+                          {emp?.employeeCode
+                            ? <span className="text-white/50 text-sm font-mono whitespace-nowrap">{emp.employeeCode}</span>
+                            : <span className="text-white/30 text-xs whitespace-nowrap">Not added</span>}
                         </td>
                         <td className="px-5 py-4 text-white/70 text-sm whitespace-nowrap">
                           {formatDate(record.date)}

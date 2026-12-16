@@ -141,6 +141,7 @@ const NAV_ITEMS: Record<string, NavEntry[]> = {
       groupLabel: "People",
       icon: "users",
       children: [
+        { label: "User Management", href: "/dashboard/admin/users", icon: "users" },
         { label: "Employee Profiles", href: "/dashboard/admin/employee-profiles", icon: "users" },
         { label: "Probation", href: "/dashboard/admin/probation", icon: "calendar" },
         { label: "Resignations", href: "/dashboard/admin/resignations", icon: "document" },

@@ -1,10 +1,13 @@
 import type { AttendanceDTO } from "@/services/attendanceApi";
+import { employeeIdForCsv } from "@/lib/employeeId";
 
 export type AttendanceExportUser = {
   id: number;
   name: string;
   email: string;
   designation?: string;
+  /** Company employee ID from the employee profile */
+  employeeCode?: string | null;
 };
 
 function escapeCsvCell(value: string): string {
@@ -143,15 +146,15 @@ export function exportMonthlyAttendanceCsv(options: {
   lines.push(""); // blank spacer row
 
   // First header row: Day names
-  const dayNamesRow = ["", "", "", ...daysInMonth.map(getDayName)];
+  const dayNamesRow = ["", "", "", "", ...daysInMonth.map(getDayName)];
   lines.push(dayNamesRow.map(escapeCsvCell).join(","));
 
   // Second header row: Dates
-  const datesRow = ["", "", "", ...daysInMonth.map(formatDateHeader)];
+  const datesRow = ["", "", "", "", ...daysInMonth.map(formatDateHeader)];
   lines.push(datesRow.map(escapeCsvCell).join(","));
 
   // Third header row: Column headers
-  const headerRow = ["Sr. No.", "Employee Name", "Designation", ...daysInMonth.map(formatDateHeader)];
+  const headerRow = ["Sr. No.", "Employee ID", "Employee Name", "Designation", ...daysInMonth.map(formatDateHeader)];
   lines.push(headerRow.map(escapeCsvCell).join(","));
 
   // Sort users by name
@@ -162,7 +165,7 @@ export function exportMonthlyAttendanceCsv(options: {
     const userRecords = recordsByUser.get(user.id) || new Map();
 
     // Status row
-    const statusRow: string[] = [String(index + 1), user.name, user.designation || ""];
+    const statusRow: string[] = [String(index + 1), employeeIdForCsv(user.employeeCode), user.name, user.designation || ""];
     daysInMonth.forEach((day) => {
       const dateStr = toDateKey(day);
       const record = userRecords.get(dateStr);
@@ -178,7 +181,7 @@ export function exportMonthlyAttendanceCsv(options: {
     lines.push(statusRow.map(escapeCsvCell).join(","));
 
     // Check-In row
-    const checkInRow: string[] = ["", "", "Check In"];
+    const checkInRow: string[] = ["", "", "", "Check In"];
     daysInMonth.forEach((day) => {
       const dateStr = toDateKey(day);
       const record = userRecords.get(dateStr);
@@ -194,7 +197,7 @@ export function exportMonthlyAttendanceCsv(options: {
     lines.push(checkInRow.map(escapeCsvCell).join(","));
 
     // Check-Out row
-    const checkOutRow: string[] = ["", "", "Check Out"];
+    const checkOutRow: string[] = ["", "", "", "Check Out"];
     daysInMonth.forEach((day) => {
       const dateStr = toDateKey(day);
       const record = userRecords.get(dateStr);

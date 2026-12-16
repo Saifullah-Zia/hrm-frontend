@@ -91,6 +91,10 @@ export default function PayslipModal({
                 <span className="text-gray-500">Name:</span>
                 <span className="ml-2 font-medium text-gray-900">{employeeName}</span>
               </div>
+              <div>
+                <span className="text-gray-500">Employee ID:</span>
+                <span className="ml-2 font-medium text-gray-900">{payroll.employeeCode || "Not added"}</span>
+              </div>
             </div>
           </div>
 

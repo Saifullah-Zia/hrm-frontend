@@ -121,7 +121,7 @@ function ViewDetailsModal({
               </div>
               <div>
                 <span className="text-white/40 block text-xs">Employee ID</span>
-                <span className="text-white/80 font-medium">{leave.userId}</span>
+                <span className="text-white/80 font-medium">{leave.employeeCode || "Not added"}</span>
               </div>
             </div>
           </div>
@@ -462,7 +462,7 @@ export default function SuperAdminLeavePage() {
                           </div>
                           <div>
                             <p className="text-white/80 text-sm font-medium">{leave.userName}</p>
-                            <p className="text-white/30 text-xs">ID: {leave.userId}</p>
+                            <p className="text-white/30 text-xs">{leave.employeeCode ? `ID: ${leave.employeeCode}` : "Employee ID not added"}</p>
                           </div>
                         </div>
                       </td>
