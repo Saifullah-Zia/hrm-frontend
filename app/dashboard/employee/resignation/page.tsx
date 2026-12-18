@@ -9,8 +9,16 @@ import {
   ResignationType,
   resignationStatusBadgeClass,
   resignationTypeLabel,
+  resignationStatusLabel,
+  noticeInfo,
+  addMonthsIso,
+  todayIso,
+  plural,
+  NOTICE_MONTHS,
+  MAX_LETTER_LENGTH,
 } from "@/services/resignationApi";
 import { employeeProfileApi } from "@/services/employeeProfileApi";
+import { notificationApi, EMPLOYEE_BADGES_REFRESH_EVENT } from "@/services/notificationApi";
 import EmployeeOffboardingTasks from "./EmployeeOffboardingTasks";
 
 const fmt = (d?: string) =>
@@ -20,7 +28,59 @@ const fmt = (d?: string) =>
         day: "numeric",
         year: "numeric",
       })
-    : "—";
+    : "Not set";
+
+// ─── Progress timeline ────────────────────────────────────────────────────────
+
+function StatusTimeline({ r }: { r: ResignationResponse }) {
+  const steps = ["Submitted", "HR review", "Approved", "Offboarding", "Completed"];
+  const reached =
+    r.status === "COMPLETED" ? 5 : r.status === "APPROVED" ? (r.totalTasks > 0 ? 4 : 3) : 2;
+  return (
+    <ol className="flex items-center gap-1 text-[11px]" aria-label="Resignation progress">
+      {steps.map((s, i) => {
+        const done = i < reached - 1 || r.status === "COMPLETED";
+        const current = i === reached - 1 && r.status !== "COMPLETED";
+        return (
+          <li key={s} className="flex items-center gap-1 flex-1 min-w-0">
+            <span
+              className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                done
+                  ? "bg-emerald-500/25 text-emerald-300"
+                  : current
+                    ? "bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/50"
+                    : "bg-white/5 text-white/25"
+              }`}
+            >
+              {done ? "✓" : i + 1}
+            </span>
+            <span className={`truncate ${done || current ? "text-white/70" : "text-white/25"}`}>{s}</span>
+            {i < steps.length - 1 && <span className="flex-1 h-px bg-white/10 min-w-2" />}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function NoticeHint({ resignationDate, lastWorkingDay }: { resignationDate: string; lastWorkingDay: string }) {
+  const n = noticeInfo(resignationDate, lastWorkingDay);
+  if (!n) return null;
+  if (!n.short) {
+    return (
+      <p className="text-xs text-emerald-300/80">
+        You are giving {plural(n.givenDays, "day")} of notice. The policy is {NOTICE_MONTHS} month (until {fmt(n.requiredUntil)}).
+      </p>
+    );
+  }
+  return (
+    <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-3 text-xs text-amber-200 leading-relaxed">
+      ⚠️ You are giving only {plural(n.givenDays, "day")} of notice. Company policy is {NOTICE_MONTHS} month
+      ({plural(n.requiredDays, "day")}), so your last working day would normally be {fmt(n.requiredUntil)}.
+      You can still submit, and HR will decide.
+    </div>
+  );
+}
 
 const RESIGNATION_TYPES: ResignationType[] = [
   "VOLUNTARY",
@@ -116,9 +176,24 @@ function ActiveResignationCard({
         <span
           className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${resignationStatusBadgeClass(r.status)}`}
         >
-          {r.status}
+          {resignationStatusLabel(r.status)}
         </span>
       </div>
+
+      <StatusTimeline r={r} />
+
+      {r.status === "APPROVED" && (
+        <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+          ✅ HR has approved your resignation{r.approvedByName ? ` (${r.approvedByName}, ${fmt(r.approvedAt)})` : ""}.
+          Your last working day is <strong>{fmt(r.lastWorkingDay)}</strong>.
+          {r.totalTasks > 0 ? " Please complete your offboarding checklist below." : ""}
+        </div>
+      )}
+      {r.status === "PENDING" && (
+        <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-sm text-amber-200/80">
+          Waiting for HR to review your resignation. You will get a notification and an email when HR decides.
+        </div>
+      )}
 
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
         {[
@@ -143,7 +218,7 @@ function ActiveResignationCard({
           <p className="text-[10px] text-white/35 uppercase tracking-wider mb-1">
             Reason
           </p>
-          <p className="text-white/70 text-sm leading-relaxed">{r.reason}</p>
+          <p className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap break-words">{r.reason}</p>
         </div>
       )}
 
@@ -152,12 +227,12 @@ function ActiveResignationCard({
           <p className="text-[10px] text-indigo-400/60 uppercase tracking-wider mb-1">
             HR Comments
           </p>
-          <p className="text-indigo-200/70 text-sm leading-relaxed">
+          <p className="text-indigo-200/70 text-sm leading-relaxed whitespace-pre-wrap break-words">
             {r.hrComments}
           </p>
           {r.approvedByName && (
             <p className="text-indigo-400/40 text-xs mt-1">
-              — {r.approvedByName}, {fmt(r.approvedAt)}
+              By {r.approvedByName}, {fmt(r.approvedAt)}
             </p>
           )}
         </div>
@@ -188,13 +263,18 @@ function ActiveResignationCard({
         </div>
       )}
 
-      {(r.status === "PENDING" || r.status === "APPROVED") && (
+      {r.status === "PENDING" && (
         <button
           onClick={onWithdraw}
           className="text-xs text-rose-400/70 hover:text-rose-400 underline-offset-2 hover:underline transition-colors mt-4 block"
         >
           Withdraw resignation
         </button>
+      )}
+      {r.status === "APPROVED" && (
+        <p className="text-xs text-white/35 mt-4">
+          HR has approved your resignation. If you want to withdraw it, please contact HR.
+        </p>
       )}
 
       {/* Offboarding Tasks (rendered inline if APPROVED or tasks exist) */}
@@ -216,6 +296,7 @@ export default function EmployeeResignationPage() {
   // The backend `employeeId` refers to EmployeeProfile.id — NOT the User ID.
   // We resolve it once on mount via the profile API.
   const [profileId, setProfileId] = useState<number | null>(null);
+  const [employeeCode, setEmployeeCode] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
 
   const [resignations, setResignations] = useState<ResignationResponse[]>([]);
@@ -226,12 +307,18 @@ export default function EmployeeResignationPage() {
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [withdrawTargetId, setWithdrawTargetId] = useState<number | null>(null);
 
-  const [form, setForm] = useState({
-    resignationDate: "",
-    lastWorkingDay: "",
-    reason: "",
-    resignationType: "VOLUNTARY" as ResignationType,
-  });
+  const emptyForm = () => {
+    const today = todayIso();
+    return {
+      resignationDate: today,
+      lastWorkingDay: addMonthsIso(today, NOTICE_MONTHS),
+      reason: "",
+      resignationType: "VOLUNTARY" as ResignationType,
+    };
+  };
+  const [form, setForm] = useState(emptyForm);
+  // Until the employee picks a last working day, it follows the resignation date + notice period.
+  const [lastDayTouched, setLastDayTouched] = useState(false);
 
   // Step 1 — resolve EmployeeProfile ID from auth User ID
   useEffect(() => {
@@ -244,6 +331,7 @@ export default function EmployeeResignationPage() {
           setProfileError("Your employee profile has no ID. Please contact HR.");
         } else {
           setProfileId(id);
+          setEmployeeCode(profile.employeeCode?.trim() || null);
         }
       })
       .catch((err: Error) => {
@@ -258,6 +346,11 @@ export default function EmployeeResignationPage() {
     try {
       const data = await resignationApi.getByEmployee(empProfileId);
       setResignations(data.sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1)));
+      // The employee has now seen HR's decision: clear the sidebar badge.
+      notificationApi
+        .markResignationAsRead()
+        .then(() => window.dispatchEvent(new Event(EMPLOYEE_BADGES_REFRESH_EVENT)))
+        .catch(() => {});
     } catch {
       setToast({ message: "Failed to load resignations", type: "error" });
     } finally {
@@ -320,12 +413,8 @@ export default function EmployeeResignationPage() {
         resignationType: form.resignationType,
       });
       setResignations((prev) => [created, ...prev]);
-      setForm({
-        resignationDate: "",
-        lastWorkingDay: "",
-        reason: "",
-        resignationType: "VOLUNTARY",
-      });
+      setForm(emptyForm());
+      setLastDayTouched(false);
       setToast({
         message: "Resignation submitted successfully. HR will review it shortly.",
         type: "success",
@@ -421,7 +510,31 @@ export default function EmployeeResignationPage() {
           <p className="text-white/40 text-sm mt-1">
             Submit or manage your resignation request.
           </p>
+          {profileId != null && (
+            <p className="mt-2 inline-flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-white/60">
+              Employee ID:
+              <span className="font-semibold text-white/85">
+                {employeeCode ?? activeResignation?.employeeCode ?? "Not added yet. Please ask HR to add it."}
+              </span>
+            </p>
+          )}
         </div>
+
+        {/* Latest decision, when it was a rejection or a withdrawal by HR */}
+        {!loading && !hasActive && resignations[0]?.status === "REJECTED" && (
+          <div className="rounded-2xl border border-rose-500/25 bg-rose-500/10 px-5 py-4 text-sm text-rose-200 space-y-1">
+            <p className="font-semibold">HR did not approve your resignation{resignations[0].approvedAt ? ` (${fmt(resignations[0].approvedAt)})` : ""}.</p>
+            {resignations[0].hrComments && (
+              <p className="text-rose-200/80 whitespace-pre-wrap break-words">HR comments: {resignations[0].hrComments}</p>
+            )}
+            <p className="text-rose-200/60 text-xs">You can still submit a new resignation below if you need to.</p>
+          </div>
+        )}
+        {!loading && !hasActive && resignations[0]?.status === "COMPLETED" && (
+          <div className="rounded-2xl border border-sky-500/25 bg-sky-500/10 px-5 py-4 text-sm text-sky-200">
+            Your resignation is complete. Your last working day was {fmt(resignations[0].lastWorkingDay)}.
+          </div>
+        )}
 
         {/* Active resignation */}
         {loading ? (
@@ -485,9 +598,18 @@ export default function EmployeeResignationPage() {
                   type="date"
                   required
                   value={form.resignationDate}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, resignationDate: e.target.value }))
-                  }
+                  max={todayIso()}
+                  onChange={(e) => {
+                    const resignationDate = e.target.value;
+                    setForm((f) => ({
+                      ...f,
+                      resignationDate,
+                      lastWorkingDay:
+                        !lastDayTouched && resignationDate
+                          ? addMonthsIso(resignationDate, NOTICE_MONTHS)
+                          : f.lastWorkingDay,
+                    }));
+                  }}
                   className="mt-1.5 w-full px-3 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50"
                 />
               </div>
@@ -501,9 +623,11 @@ export default function EmployeeResignationPage() {
                   type="date"
                   required
                   value={form.lastWorkingDay}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, lastWorkingDay: e.target.value }))
-                  }
+                  min={form.resignationDate || undefined}
+                  onChange={(e) => {
+                    setLastDayTouched(true);
+                    setForm((f) => ({ ...f, lastWorkingDay: e.target.value }));
+                  }}
                   className="mt-1.5 w-full px-3 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50"
                 />
               </div>
@@ -515,21 +639,27 @@ export default function EmployeeResignationPage() {
                 </label>
                 <textarea
                   required
-                  rows={4}
+                  rows={8}
+                  maxLength={MAX_LETTER_LENGTH}
                   value={form.reason}
                   onChange={(e) =>
                     setForm((f) => ({ ...f, reason: e.target.value }))
                   }
-                  placeholder="Please describe your reason for resigning…"
-                  className="mt-1.5 w-full px-3 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 placeholder:text-white/20 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 resize-none"
+                  placeholder="Write your resignation letter or reason for leaving…"
+                  className="mt-1.5 w-full px-3 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 placeholder:text-white/20 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 resize-y"
                 />
+                <p className="mt-1 text-right text-[11px] text-white/30">
+                  {form.reason.length.toLocaleString()} / {MAX_LETTER_LENGTH.toLocaleString()} characters
+                </p>
               </div>
             </div>
 
+            <NoticeHint resignationDate={form.resignationDate} lastWorkingDay={form.lastWorkingDay} />
+
             {/* Info banner */}
             <div className="bg-amber-500/8 border border-amber-500/15 rounded-xl px-4 py-3 text-xs text-amber-200/70 leading-relaxed">
-              ⚠️ Once submitted, your resignation will be reviewed by HR. You
-              may withdraw it as long as it has not been fully processed.
+              ⚠️ Once submitted, HR is notified by email and will review it. You
+              can withdraw it yourself until HR approves it.
             </div>
 
             <div className="flex justify-end">
@@ -570,11 +700,16 @@ export default function EmployeeResignationPage() {
                       <td className="px-5 py-4 text-white/50 text-xs">{resignationTypeLabel(r.resignationType)}</td>
                       <td className="px-5 py-4">
                         <span className={`inline-flex px-2.5 py-1 rounded-lg border text-xs font-medium ${resignationStatusBadgeClass(r.status)}`}>
-                          {r.status}
+                          {resignationStatusLabel(r.status)}
                         </span>
+                        {r.hrComments && (
+                          <p className="mt-1.5 max-w-xs text-[11px] text-white/40 whitespace-pre-wrap break-words">
+                            {r.hrComments}
+                          </p>
+                        )}
                       </td>
                       <td className="px-5 py-4">
-                        {(r.status === "PENDING" || r.status === "APPROVED") && (
+                        {r.status === "PENDING" && (
                           <button
                             onClick={() => {
                               setWithdrawTargetId(r.id);

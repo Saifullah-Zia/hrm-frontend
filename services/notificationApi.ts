@@ -52,9 +52,13 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 /** Fired after the employee opens Notices / Payslips so the sidebar badges refresh immediately. */
 export const EMPLOYEE_BADGES_REFRESH_EVENT = "employee-badges-refresh";
 
+/** Fired after HR acts on a request, so the HR sidebar badges refresh without waiting a minute. */
+export const HR_BADGES_REFRESH_EVENT = "hr-badges-refresh";
+
 export interface EmployeeBadgeCounts {
   notices: number;
   payslips: number;
+  resignation?: number;
 }
 
 
@@ -80,6 +84,9 @@ export const notificationApi = {
 
   markNoticesAsRead: (): Promise<void> =>
     apiFetch<void>("/api/notifications/read/notices", { method: "PUT" }),
+
+  markResignationAsRead: (): Promise<void> =>
+    apiFetch<void>("/api/notifications/read/resignation", { method: "PUT" }),
 
   markPayslipsAsRead: (): Promise<void> =>
     apiFetch<void>("/api/notifications/read/payslips", { method: "PUT" }),

@@ -10,7 +10,7 @@ import apiClient from "@/lib/apiClient";
 import { leaveApi } from "@/services/leaveApi";
 import { attendanceCorrectionApi } from "@/services/attendanceCorrectionApi";
 import { probationApi } from "@/services/probationApi";
-import { notificationApi, EMPLOYEE_BADGES_REFRESH_EVENT } from "@/services/notificationApi";
+import { notificationApi, EMPLOYEE_BADGES_REFRESH_EVENT, HR_BADGES_REFRESH_EVENT } from "@/services/notificationApi";
 import { getAvatarUrl, getUserInitials } from "@/lib/avatarUrl";
 import { useVisibleInterval } from "@/lib/useVisibleInterval";
 
@@ -219,6 +219,8 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
   const [pendingLeaveCount, setPendingLeaveCount] = useState(0);
   const [pendingCorrectionCount, setPendingCorrectionCount] = useState(0);
   const [probationPendingCount, setProbationPendingCount] = useState(0);
+  const [pendingResignationCount, setPendingResignationCount] = useState(0);
+  const [employeeResignationCount, setEmployeeResignationCount] = useState(0);
   const [employeeNoticeCount, setEmployeeNoticeCount] = useState(0);
   const [employeePayslipCount, setEmployeePayslipCount] = useState(0);
   const [isPayrollUnlocked, setIsPayrollUnlocked] = useState(false);
@@ -284,12 +286,13 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
 
   const fetchPendingCounts = useCallback(async () => {
     try {
-      const { data } = await apiClient.get<{ leaves: number; corrections: number; probation: number }>(
+      const { data } = await apiClient.get<{ leaves: number; corrections: number; probation: number; resignations?: number }>(
         "/api/dashboard/pending-counts"
       );
       setPendingLeaveCount(data.leaves ?? 0);
       setPendingCorrectionCount(data.corrections ?? 0);
       setProbationPendingCount(data.probation ?? 0);
+      setPendingResignationCount(data.resignations ?? 0);
     } catch {
       // Silently ignore
     }
@@ -300,10 +303,13 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
       setPendingLeaveCount(0);
       setPendingCorrectionCount(0);
       setProbationPendingCount(0);
+      setPendingResignationCount(0);
       return;
     }
     if (!isAdminRole) return;
     fetchPendingCounts();
+    window.addEventListener(HR_BADGES_REFRESH_EVENT, fetchPendingCounts);
+    return () => window.removeEventListener(HR_BADGES_REFRESH_EVENT, fetchPendingCounts);
   }, [user, isAdminRole, fetchPendingCounts]);
 
   useVisibleInterval(fetchPendingCounts, 60_000, !!user && isAdminRole);
@@ -317,6 +323,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
       const counts = await notificationApi.getEmployeeBadgeCounts();
       setEmployeeNoticeCount(counts?.notices ?? 0);
       setEmployeePayslipCount(counts?.payslips ?? 0);
+      setEmployeeResignationCount(counts?.resignation ?? 0);
     } catch {
       // Silently ignore
     }
@@ -326,6 +333,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
     if (!user || !isEmployeeRole) {
       setEmployeeNoticeCount(0);
       setEmployeePayslipCount(0);
+      setEmployeeResignationCount(0);
       return;
     }
     fetchEmployeeBadges();
@@ -349,6 +357,8 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
     if (label === "Leave Approvals" && pendingLeaveCount > 0) return { count: pendingLeaveCount, color: "bg-amber-500" };
     if (label === "Corrections Review" && pendingCorrectionCount > 0) return { count: pendingCorrectionCount, color: "bg-amber-500" };
     if (label === "Probation" && probationPendingCount > 0) return { count: probationPendingCount, color: "bg-amber-500" };
+    if (label === "Resignations" && pendingResignationCount > 0) return { count: pendingResignationCount, color: "bg-amber-500" };
+    if (label === "My Resignation" && employeeResignationCount > 0) return { count: employeeResignationCount, color: "bg-rose-500" };
     if (label === "My Notices" && employeeNoticeCount > 0) return { count: employeeNoticeCount, color: "bg-rose-500" };
     if (label === "My Payslips" && employeePayslipCount > 0) return { count: employeePayslipCount, color: "bg-emerald-500" };
     return null;

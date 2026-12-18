@@ -11,8 +11,14 @@ import {
   resignationStatusBadgeClass,
   resignationStatusDotClass,
   resignationTypeLabel,
+  resignationStatusLabel,
+  noticeInfo,
+  plural,
+  NOTICE_MONTHS,
 } from "@/services/resignationApi";
+import { employeeIdForCsv, missingEmployeeIdNote } from "@/lib/employeeId";
 import AdminOffboardingTasks from "./AdminOffboardingTasks";
+import { HR_BADGES_REFRESH_EVENT } from "@/services/notificationApi";
 
 type SystemUser = { id: number; name: string; role: string; email: string };
 
@@ -20,7 +26,109 @@ type ToastState = { message: string; type: "success" | "error" } | null;
 type FilterStatus = "ALL" | ResignationStatus;
 
 const fmt = (d?: string) =>
-  d ? new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+  d ? new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Not set";
+
+const employeeIdLabel = (r: ResignationResponse) => r.employeeCode?.trim() || "No employee ID";
+
+/** "31 days" in green, or "12 days (short)" in amber when below the one-month policy. */
+function NoticeBadge({ r }: { r: ResignationResponse }) {
+  const n = noticeInfo(r.resignationDate, r.lastWorkingDay);
+  if (!n) return <span className="text-white/30 text-xs">Not set</span>;
+  return n.short ? (
+    <span
+      className="text-amber-400 text-xs font-medium"
+      title={`Policy is ${NOTICE_MONTHS} month (${plural(n.requiredDays, "day")})`}
+    >
+      {plural(n.givenDays, "day")} (short)
+    </span>
+  ) : (
+    <span className="text-emerald-400/80 text-xs">{plural(n.givenDays, "day")}</span>
+  );
+}
+
+function exportResignationsCsv(rows: ResignationResponse[]) {
+  const esc = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const headers = [
+    "Employee ID", "Employee Name", "Department", "Position", "Type", "Status",
+    "Resignation Date", "Last Working Day", "Notice Given (days)", "Short Notice",
+    "Notice Period End", "Reason", "HR Comments", "Processed By", "Eligible for Rehire",
+  ];
+  const lines = rows.map((r) => {
+    const n = noticeInfo(r.resignationDate, r.lastWorkingDay);
+    return [
+      employeeIdForCsv(r.employeeCode),
+      r.employeeName || "",
+      r.employeeDepartment || "Not added",
+      r.employeePosition || "Not added",
+      resignationTypeLabel(r.resignationType),
+      resignationStatusLabel(r.status),
+      r.resignationDate || "",
+      r.lastWorkingDay || "",
+      n ? String(n.givenDays) : "",
+      n ? (n.short ? "Yes" : "No") : "",
+      r.noticePeriodEndDate || "",
+      r.reason || "",
+      r.hrComments || "",
+      r.approvedByName || "",
+      r.isEligibleForRehire == null ? "" : r.isEligibleForRehire ? "Yes" : "No",
+    ].map(esc).join(",");
+  });
+  const csv = "\uFEFF" + [headers.map(esc).join(","), ...lines].join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `resignations_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function HrWithdrawModal({
+  resignation,
+  loading,
+  onConfirm,
+  onCancel,
+}: {
+  resignation: ResignationResponse;
+  loading: boolean;
+  onConfirm: (reason: string) => void;
+  onCancel: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  return (
+    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div className="bg-[#1a1d28] border border-white/[0.08] rounded-2xl p-6 max-w-sm w-full shadow-2xl" role="dialog">
+        <h3 className="text-white/90 font-semibold text-lg mb-1">Withdraw resignation</h3>
+        <p className="text-white/40 text-sm mb-4">
+          {resignation.employeeName} has decided to stay. The resignation will be marked as withdrawn.
+        </p>
+        <textarea
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          rows={3}
+          placeholder="Reason (for example: employee asked to stay)"
+          className="w-full px-3 py-2.5 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 placeholder:text-white/20 focus:outline-none focus:ring-1 focus:ring-amber-500/50 resize-none mb-5"
+        />
+        <div className="flex gap-3">
+          <button
+            onClick={() => onConfirm(reason.trim())}
+            disabled={loading || !reason.trim()}
+            className="flex-1 py-2.5 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/25 text-sm font-semibold hover:bg-amber-500/30 disabled:opacity-50"
+          >
+            {loading ? "Withdrawing…" : "Withdraw"}
+          </button>
+          <button
+            onClick={onCancel}
+            className="flex-1 py-2.5 rounded-xl bg-white/5 text-white/50 border border-white/10 text-sm font-medium hover:bg-white/10"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ─── Process Modal ────────────────────────────────────────────────────────────
 
@@ -40,7 +148,10 @@ function ProcessModal({
   const isApprove = action === "APPROVED";
   const [hrComments, setHrComments] = useState("");
   const [eligibleForRehire, setEligibleForRehire] = useState(true);
-  const [noticePeriodEndDate, setNoticePeriodEndDate] = useState("");
+  const [noticePeriodEndDate, setNoticePeriodEndDate] = useState(
+    resignation.noticePeriodEndDate ?? resignation.lastWorkingDay ?? ""
+  );
+  const notice = noticeInfo(resignation.resignationDate, resignation.lastWorkingDay);
 
   return (
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -55,6 +166,12 @@ function ProcessModal({
         <p className="text-white/40 text-sm mb-5">
           {resignation.employeeName} · {resignationTypeLabel(resignation.resignationType)}
         </p>
+        {notice?.short && (
+          <p className="-mt-3 mb-5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            Short notice: {plural(notice.givenDays, "day")} given, policy is {plural(notice.requiredDays, "day")}.
+            Last working day is {fmt(resignation.lastWorkingDay)}.
+          </p>
+        )}
 
         <div className="space-y-4 mb-6">
           <div>
@@ -153,9 +270,12 @@ function DetailDrawer({
         {/* Employee */}
         <div className="bg-white/[0.04] border border-white/[0.06] rounded-xl p-4 space-y-1">
           <p className="text-white/90 font-semibold">{resignation.employeeName}</p>
-          <p className="text-white/40 text-xs">{resignation.employeeDepartment ?? "—"} · {resignation.employeePosition ?? "—"}</p>
+          <p className="text-white/50 text-xs">Employee ID: {resignation.employeeCode?.trim() || "Not added"}</p>
+          <p className="text-white/40 text-xs">
+            {resignation.employeeDepartment || "No department"} · {resignation.employeePosition || "No position"}
+          </p>
           <span className={`inline-flex mt-2 px-2.5 py-1 rounded-lg border text-xs font-medium ${resignationStatusBadgeClass(resignation.status)}`}>
-            {resignation.status}
+            {resignationStatusLabel(resignation.status)}
           </span>
         </div>
 
@@ -163,14 +283,18 @@ function DetailDrawer({
         <div className="bg-white/[0.04] border border-white/[0.06] rounded-xl p-4 space-y-2 text-sm">
           <Row label="Resignation Date" value={fmt(resignation.resignationDate)} />
           <Row label="Last Working Day" value={fmt(resignation.lastWorkingDay)} />
+          <div className="flex justify-between items-start gap-2">
+            <span className="text-white/40 text-xs shrink-0">Notice Given</span>
+            <NoticeBadge r={resignation} />
+          </div>
           <Row label="Notice Period End" value={fmt(resignation.noticePeriodEndDate)} />
           <Row label="Type" value={resignationTypeLabel(resignation.resignationType)} />
         </div>
 
         {/* Reason */}
         <div className="bg-white/[0.04] border border-white/[0.06] rounded-xl p-4">
-          <p className="text-xs text-white/40 uppercase tracking-wider mb-1">Reason</p>
-          <p className="text-white/75 text-sm leading-relaxed">{resignation.reason}</p>
+          <p className="text-xs text-white/40 uppercase tracking-wider mb-1">Letter / Reason</p>
+          <p className="text-white/75 text-sm leading-relaxed whitespace-pre-wrap break-words">{resignation.reason}</p>
         </div>
 
         {/* HR Info */}
@@ -181,10 +305,10 @@ function DetailDrawer({
             {resignation.hrComments && (
               <div>
                 <p className="text-white/40 text-xs mb-0.5">HR Comments</p>
-                <p className="text-white/70">{resignation.hrComments}</p>
+                <p className="text-white/70 whitespace-pre-wrap break-words">{resignation.hrComments}</p>
               </div>
             )}
-            {resignation.isEligibleForRehire !== undefined && (
+            {resignation.isEligibleForRehire != null && (
               <Row label="Eligible for Rehire" value={resignation.isEligibleForRehire ? "Yes" : "No"} />
             )}
           </div>
@@ -240,7 +364,6 @@ export default function AdminResignationsPage() {
   const adminId = user?.userId;
 
   const [resignations, setResignations] = useState<ResignationResponse[]>([]);
-  const [pageRecords, setPageRecords] = useState<ResignationResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [search, setSearch] = useState("");
@@ -249,12 +372,11 @@ export default function AdminResignationsPage() {
   const [selected, setSelected] = useState<ResignationResponse | null>(null);
   const [processModal, setProcessModal] = useState<{ resignation: ResignationResponse; action: "APPROVED" | "REJECTED" } | null>(null);
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>([]);
+  const [withdrawTarget, setWithdrawTarget] = useState<ResignationResponse | null>(null);
 
   // Pagination states
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
-  const [totalElements, setTotalElements] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
 
   // Fetch users for assignment dropdown
   useEffect(() => {
@@ -277,29 +399,27 @@ export default function AdminResignationsPage() {
       .catch(console.error);
   }, []);
 
-  const loadData = useCallback(async (pageIndex = page) => {
+  // All records are loaded once, so filters and search cover every resignation, not one page.
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      // 1. Fetch total list in background for stats
       const allData = await resignationApi.getAll();
-      setResignations(allData.sort((a, b) => (a.status === "PENDING" ? -1 : b.status === "PENDING" ? 1 : 0)));
-
-      // 2. Fetch page slice
-      const pageData = await resignationApi.getPaginated(pageIndex, pageSize, "id", "desc");
-      setPageRecords(pageData.content);
-      setTotalElements(pageData.totalElements);
-      setTotalPages(Math.max(1, pageData.totalPages));
-      setPage(pageIndex);
+      // Pending first, then newest.
+      allData.sort((a, b) =>
+        (a.status === "PENDING" ? 0 : 1) - (b.status === "PENDING" ? 0 : 1) ||
+        (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+      );
+      setResignations(allData);
     } catch {
       setToast({ message: "Failed to load resignations", type: "error" });
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize]);
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, [page, pageSize]);
+  }, [loadData]);
 
   useEffect(() => {
     if (!toast) return;
@@ -317,22 +437,58 @@ export default function AdminResignationsPage() {
   }), [resignations]);
 
   const filtered = useMemo(() =>
-    pageRecords.filter(r => {
+    resignations.filter(r => {
       const matchStatus = filter === "ALL" || r.status === filter;
-      const q = search.toLowerCase();
-      const matchSearch = !q || r.employeeName.toLowerCase().includes(q) ||
-        r.employeeDepartment?.toLowerCase().includes(q) ||
-        r.reason.toLowerCase().includes(q);
+      const q = search.trim().toLowerCase();
+      const matchSearch = !q || (r.employeeName ?? "").toLowerCase().includes(q) ||
+        (r.employeeCode ?? "").toLowerCase().includes(q) ||
+        (r.employeeDepartment ?? "").toLowerCase().includes(q) ||
+        (r.reason ?? "").toLowerCase().includes(q);
       return matchStatus && matchSearch;
-    }), [pageRecords, filter, search]);
+    }), [resignations, filter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageRecords = useMemo(
+    () => filtered.slice(page * pageSize, page * pageSize + pageSize),
+    [filtered, page, pageSize]
+  );
+
+  const replaceRecord = (updated: ResignationResponse) => {
+    window.dispatchEvent(new Event(HR_BADGES_REFRESH_EVENT));
+    setResignations(prev => prev.map(r => r.id === updated.id ? updated : r));
+    setSelected(prev => (prev && prev.id === updated.id ? updated : prev));
+  };
+
+  const handleHrWithdraw = async (reason: string) => {
+    if (!withdrawTarget) return;
+    setActionLoading(true);
+    try {
+      replaceRecord(await resignationApi.withdraw(withdrawTarget.id, reason));
+      setToast({ message: "Resignation withdrawn", type: "success" });
+      setWithdrawTarget(null);
+    } catch (err) {
+      setToast({ message: err instanceof Error && err.message ? err.message : "Could not withdraw", type: "error" });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleExport = () => {
+    if (filtered.length === 0) {
+      setToast({ message: "Nothing to export for this filter", type: "error" });
+      return;
+    }
+    exportResignationsCsv(filtered);
+    const missing = filtered.filter(r => !r.employeeCode?.trim()).length;
+    setToast({ message: `Exported ${plural(filtered.length, "resignation")}.${missingEmployeeIdNote(missing)}`, type: "success" });
+  };
 
   const handleProcess = async (req: ResignationApprovalRequest) => {
     if (!processModal || adminId == null) return;
     setActionLoading(true);
     try {
       const updated = await resignationApi.process(processModal.resignation.id, req, adminId);
-      setResignations(prev => prev.map(r => r.id === updated.id ? updated : r));
-      setPageRecords(prev => prev.map(r => r.id === updated.id ? updated : r));
+      replaceRecord(updated);
       setToast({ message: `Resignation ${updated.status.toLowerCase()} successfully`, type: "success" });
       setProcessModal(null);
     } catch (err: any) {
@@ -346,8 +502,7 @@ export default function AdminResignationsPage() {
     setActionLoading(true);
     try {
       const updated = await resignationApi.complete(id);
-      setResignations(prev => prev.map(r => r.id === updated.id ? updated : r));
-      setPageRecords(prev => prev.map(r => r.id === updated.id ? updated : r));
+      replaceRecord(updated);
       setToast({ message: "Offboarding marked complete", type: "success" });
     } catch (err: any) {
       setToast({ message: err.message || "Could not complete offboarding", type: "error" });
@@ -396,6 +551,15 @@ export default function AdminResignationsPage() {
         />
       )}
 
+      {withdrawTarget && (
+        <HrWithdrawModal
+          resignation={withdrawTarget}
+          loading={actionLoading}
+          onConfirm={handleHrWithdraw}
+          onCancel={() => setWithdrawTarget(null)}
+        />
+      )}
+
       {/* Detail Drawer */}
       {selected && (
         <DetailDrawer 
@@ -415,9 +579,19 @@ export default function AdminResignationsPage() {
         <div className="max-w-7xl mx-auto space-y-6">
 
           {/* Header */}
-          <div>
-            <h1 className="text-2xl font-semibold text-white/90 tracking-tight">Resignations</h1>
-            <p className="text-white/40 text-sm mt-1">Manage employee resignation requests and offboarding</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-semibold text-white/90 tracking-tight">Resignations</h1>
+              <p className="text-white/40 text-sm mt-1">Manage employee resignation requests and offboarding</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={loading}
+              className="px-4 py-2 rounded-xl bg-white/5 border border-white/[0.08] text-white/70 text-sm font-medium hover:bg-white/10 disabled:opacity-40"
+            >
+              Export to Excel
+            </button>
           </div>
 
           {/* Stats */}
@@ -447,8 +621,8 @@ export default function AdminResignationsPage() {
             <div className="flex-1">
               <input
                 value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search by name, department, reason…"
+                onChange={e => { setSearch(e.target.value); setPage(0); }}
+                placeholder="Search by name, employee ID, department, reason…"
                 className="w-full bg-[#13151e] border border-white/[0.08] rounded-xl px-4 py-2.5 text-white/90 text-sm placeholder:text-white/25 focus:outline-none focus:border-indigo-500/50 transition-colors"
               />
             </div>
@@ -456,7 +630,7 @@ export default function AdminResignationsPage() {
               {FILTERS.map(f => (
                 <button
                   key={f.key}
-                  onClick={() => setFilter(f.key)}
+                  onClick={() => { setFilter(f.key); setPage(0); }}
                   className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors ${
                     filter === f.key
                       ? "bg-indigo-500/20 text-indigo-400 border-indigo-500/30"
@@ -483,13 +657,13 @@ export default function AdminResignationsPage() {
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-white/[0.06]">
-                      {["Employee", "Type", "Dates", "Offboarding", "Status", "Actions"].map(h => (
+                      {["Employee", "Type", "Dates", "Notice", "Offboarding", "Status", "Actions"].map(h => (
                         <th key={h} className="px-5 py-3.5 text-left text-[11px] font-semibold text-white/30 uppercase tracking-wider">{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.04]">
-                    {filtered.map(r => (
+                    {pageRecords.map(r => (
                       <tr key={r.id} className="hover:bg-white/[0.02] transition-colors cursor-pointer" onClick={() => setSelected(r)}>
 
                         {/* Employee */}
@@ -500,7 +674,9 @@ export default function AdminResignationsPage() {
                             </div>
                             <div>
                               <p className="text-white/80 text-sm font-medium">{r.employeeName}</p>
-                              <p className="text-white/30 text-xs">{r.employeeDepartment ?? "—"}</p>
+                              <p className="text-white/30 text-xs">
+                                {employeeIdLabel(r)} · {r.employeeDepartment || "No department"}
+                              </p>
                             </div>
                           </div>
                         </td>
@@ -514,6 +690,11 @@ export default function AdminResignationsPage() {
                         <td className="px-5 py-4">
                           <p className="text-white/70 text-sm">Submitted: {fmt(r.resignationDate)}</p>
                           <p className="text-white/30 text-xs">Last day: {fmt(r.lastWorkingDay)}</p>
+                        </td>
+
+                        {/* Notice */}
+                        <td className="px-5 py-4">
+                          <NoticeBadge r={r} />
                         </td>
 
                         {/* Offboarding */}
@@ -541,7 +722,7 @@ export default function AdminResignationsPage() {
                           <div className="flex items-center gap-2">
                             <span className={`w-1.5 h-1.5 rounded-full ${resignationStatusDotClass(r.status)}`} />
                             <span className={`px-2.5 py-1 rounded-lg border text-xs font-medium ${resignationStatusBadgeClass(r.status)}`}>
-                              {r.status}
+                              {resignationStatusLabel(r.status)}
                             </span>
                           </div>
                         </td>
@@ -575,6 +756,15 @@ export default function AdminResignationsPage() {
                                 Complete
                               </button>
                             )}
+                            {r.status === "APPROVED" && (
+                              <button
+                                onClick={() => setWithdrawTarget(r)}
+                                disabled={actionLoading}
+                                className="px-3 py-1.5 rounded-lg bg-white/5 text-white/50 border border-white/10 text-xs font-medium hover:bg-white/10 transition-colors disabled:opacity-40"
+                              >
+                                Withdraw
+                              </button>
+                            )}
                             {(r.status === "REJECTED" || r.status === "WITHDRAWN" || r.status === "COMPLETED") && (
                               <span className="text-white/20 text-xs italic">{r.status.charAt(0) + r.status.slice(1).toLowerCase()}</span>
                             )}
@@ -590,9 +780,11 @@ export default function AdminResignationsPage() {
               <div className="px-5 py-4 border-t border-white/[0.06] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between text-xs text-white/40">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                   <span>
-                    Showing <span className="text-white/70">{filtered.length}</span> of{" "}
-                    <span className="text-white/70">{pageRecords.length}</span> page rows ·{" "}
-                    <span className="text-white/70">{totalElements}</span> total
+                    Showing <span className="text-white/70">{pageRecords.length}</span> of{" "}
+                    <span className="text-white/70">{filtered.length}</span>
+                    {filtered.length !== resignations.length && (
+                      <> (of <span className="text-white/70">{resignations.length}</span> total)</>
+                    )}
                   </span>
                   {stats.pending > 0 && (
                     <span className="flex items-center gap-1.5 text-amber-400 border-t border-white/[0.06] sm:border-t-0 pt-2 sm:pt-0">
@@ -607,10 +799,7 @@ export default function AdminResignationsPage() {
                     <span>Rows</span>
                     <select
                       value={pageSize}
-                      onChange={(e) => {
-                        setPageSize(Number(e.target.value));
-                        setPage(0);
-                      }}
+                      onChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}
                       className="rounded-lg border border-white/[0.08] bg-[#1a1d2e] px-2 py-1 text-xs text-white/90 focus:outline-none cursor-pointer"
                     >
                       {[10, 20, 50].map((n) => (

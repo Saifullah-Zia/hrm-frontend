@@ -114,6 +114,7 @@ export interface ResignationResponse {
   id: number;
   employeeId: number;
   employeeName: string;
+  employeeCode?: string | null;
   employeeDepartment?: string;
   employeePosition?: string;
 
@@ -170,8 +171,67 @@ export function resignationTypeLabel(type: ResignationType | string): string {
     case "RETIREMENT":        return "Retirement";
     case "CONTRACT_END":      return "Contract End";
     case "MUTUAL_SEPARATION": return "Mutual Separation";
-    default:                  return type ?? "—";
+    default:                  return type || "Not given";
   }
+}
+
+// ─── Notice period ────────────────────────────────────────────────────────────
+
+/** Company policy: one month's notice. Shorter notice is allowed, but flagged. Matches the server. */
+export const NOTICE_MONTHS = 1;
+export const MAX_LETTER_LENGTH = 10000;
+
+const parseIso = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return { y, m, d };
+};
+
+/** Today in the browser's local time, as YYYY-MM-DD. */
+export function todayIso(): string {
+  const now = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+/** Adds months like Java's plusMonths: 31 January + 1 month = 28/29 February. */
+export function addMonthsIso(iso: string, months: number): string {
+  const { y, m, d } = parseIso(iso);
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  first.setUTCDate(Math.min(d, lastDay));
+  return first.toISOString().slice(0, 10);
+}
+
+export function daysBetweenIso(from: string, to: string): number {
+  const a = parseIso(from), b = parseIso(to);
+  return Math.round((Date.UTC(b.y, b.m - 1, b.d) - Date.UTC(a.y, a.m - 1, a.d)) / 86400000);
+}
+
+export interface NoticeInfo {
+  givenDays: number;
+  requiredDays: number;
+  requiredUntil: string; // YYYY-MM-DD
+  short: boolean;
+}
+
+/** How much notice the dates give, against the one-month policy. */
+export function noticeInfo(resignationDate?: string, lastWorkingDay?: string): NoticeInfo | null {
+  if (!resignationDate || !lastWorkingDay) return null;
+  const requiredUntil = addMonthsIso(resignationDate, NOTICE_MONTHS);
+  return {
+    givenDays: daysBetweenIso(resignationDate, lastWorkingDay),
+    requiredDays: daysBetweenIso(resignationDate, requiredUntil),
+    requiredUntil,
+    short: lastWorkingDay < requiredUntil,
+  };
+}
+
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Status in plain words for badges ("Pending", not "PENDING"). */
+export function resignationStatusLabel(status: ResignationStatus | string): string {
+  if (!status) return "Unknown";
+  return status.charAt(0) + status.slice(1).toLowerCase();
 }
 
 // ─── API ──────────────────────────────────────────────────────────────────────
