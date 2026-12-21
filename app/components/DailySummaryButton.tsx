@@ -83,6 +83,47 @@ function Section({
  * "Daily summary" button for the Attendance pages. Shows the same report HR gets by email every
  * morning, for any date, and can email it to the signed-in admin.
  */
+type EmailRun = {
+  sentAt: string;
+  shiftDate: string;
+  results: { email: string; ok: boolean; error?: string | null; tries?: number }[];
+};
+type EmailLog = { automatic?: EmailRun; manual?: EmailRun };
+
+const sentAtLabel = (s: string) => {
+  const d = new Date(s.replace(" ", "T"));
+  return isNaN(d.getTime())
+    ? s
+    : d.toLocaleString("en-US", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+};
+
+function EmailRunReport({ title, run }: { title: string; run?: EmailRun }) {
+  if (!run) {
+    return <p className="text-xs text-white/40">{title}: none yet.</p>;
+  }
+  const ok = run.results.filter((r) => r.ok).length;
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-white/60">
+        {title}: {sentAtLabel(run.sentAt)} ·{" "}
+        <span className={ok === run.results.length ? "text-emerald-300" : "text-amber-300"}>
+          {ok} of {run.results.length} delivered
+        </span>
+      </p>
+      <ul className="space-y-0.5">
+        {run.results.map((r) => (
+          <li key={r.email} className="text-xs">
+            <span className={r.ok ? "text-emerald-300" : "text-red-300"}>{r.ok ? "✓" : "✗"}</span>{" "}
+            <span className="text-white/70">{r.email}</span>
+            {r.ok && (r.tries ?? 1) > 1 && <span className="text-white/35"> (after {r.tries} tries)</span>}
+            {!r.ok && <span className="text-red-300/80"> not delivered: {r.error || "unknown reason"}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export default function DailySummaryButton() {
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(yesterday);
@@ -92,6 +133,40 @@ export default function DailySummaryButton() {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const requestId = useRef(0);
+  const [emailLog, setEmailLog] = useState<EmailLog | null>(null);
+  const [sendingAll, setSendingAll] = useState(false);
+  const [sentAll, setSentAll] = useState<string | null>(null);
+
+  const loadEmailLog = useCallback(async () => {
+    try {
+      const res = await apiClient.get<EmailLog>("/api/attendance/daily-summary/email-log");
+      setEmailLog(res.data);
+    } catch {
+      // The report still works without the delivery history.
+    }
+  }, []);
+
+  useEffect(() => {
+    // Data fetching: state is only set after the request resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (open) void loadEmailLog();
+  }, [open, loadEmailLog]);
+
+  const sendAll = async () => {
+    setSendingAll(true);
+    setError(null);
+    setSentAll(null);
+    try {
+      const res = await apiClient.post<{ recipients: string[] }>("/api/attendance/daily-summary/send-all", null, { params: { date } });
+      setSentAll(`Sending to ${res.data.recipients.join(", ")}. Results appear below in about a minute.`);
+      // Emails go out one at a time with retries; refresh the delivery report a few times.
+      [15_000, 40_000, 70_000].forEach((ms) => setTimeout(() => void loadEmailLog(), ms));
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not send to all admins"));
+    } finally {
+      setSendingAll(false);
+    }
+  };
 
   // Opened from the morning notification (…/attendance?summary=1).
   useEffect(() => {
@@ -256,8 +331,30 @@ export default function DailySummaryButton() {
               )}
             </div>
 
+            <div className="px-6 py-3 border-t border-[#2A2D45] space-y-2 bg-white/[0.015]">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[11px] uppercase tracking-wider text-white/40">Email delivery</p>
+                <button onClick={() => void loadEmailLog()} className="text-[11px] text-white/40 hover:text-white/70">
+                  Refresh
+                </button>
+              </div>
+              <EmailRunReport title="Last automatic email (9:00 AM)" run={emailLog?.automatic} />
+              {emailLog?.manual && <EmailRunReport title="Last sent with the button" run={emailLog.manual} />}
+              {sentAll && <p className="text-xs text-emerald-300">{sentAll}</p>}
+            </div>
+
             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 px-6 py-4 border-t border-[#2A2D45]">
               <p className="text-xs text-white/40">{sent ? <span className="text-emerald-300">Sent to {sent}</span> : "Wrong record? Correct it in the attendance list."}</p>
+              <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                onClick={sendAll}
+                disabled={sendingAll || loading || !s}
+                title="Sends this report to every Admin and Super Admin, the same way as the 9:00 AM email"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.06] border border-white/[0.1] hover:bg-white/[0.1] text-white/80 text-sm font-medium transition-colors disabled:opacity-40"
+              >
+                {sendingAll ? <Loader2 size={15} className="animate-spin" /> : <Mail size={15} />}
+                Send to all admins now
+              </button>
               <button
                 onClick={emailMe}
                 disabled={sending || loading || !s}
@@ -266,6 +363,7 @@ export default function DailySummaryButton() {
                 {sending ? <Loader2 size={15} className="animate-spin" /> : <Mail size={15} />}
                 Email it to me
               </button>
+              </div>
             </div>
           </div>
         </div>
