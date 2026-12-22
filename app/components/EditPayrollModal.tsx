@@ -40,6 +40,10 @@ export default function EditPayrollModal({ payroll, onClose, onSuccess }: EditPa
     paidLeaveDays: String(payroll.paidLeaveDays ?? 0),
     lateDays: String(payroll.lateDays ?? 0),
   }));
+  // Payrolls made under the per-minute rule have late minutes; older ones still use late days
+  const perMinute = payroll.lateMinutes != null;
+  const minuteRate = payroll.lateMinuteRate ?? 0;
+  const [lateMinutes, setLateMinutes] = useState(String(payroll.lateMinutes ?? 0));
   const [bonuses, setBonuses] = useState(String(payroll.totalBonuses ?? payroll.bonuses ?? 0));
   const [allowances, setAllowances] = useState(String(payroll.totalAllowances ?? 0));
   const [manualDeduction, setManualDeduction] = useState(String(payroll.manualDeduction ?? 0));
@@ -53,12 +57,23 @@ export default function EditPayrollModal({ payroll, onClose, onSuccess }: EditPa
   // payroll policy (e.g. a partial absent deduction) is respected.
   const absentRate = payroll.absentDays ? (payroll.absentDeduction ?? 0) / payroll.absentDays : dailySalary;
   const unpaidRate = payroll.unpaidLeaveDays ? (payroll.unpaidLeaveDeduction ?? 0) / payroll.unpaidLeaveDays : dailySalary;
-  const lateChanged = num(days.lateDays) !== (payroll.lateDays ?? 0);
+  const lateChanged = !perMinute && num(days.lateDays) !== (payroll.lateDays ?? 0);
+  // The punctuality bonus depends on absent and leave days; the server decides it again on save
+  const bonusMayChange =
+    perMinute &&
+    (num(days.absentDays) !== (payroll.absentDays ?? 0) ||
+      num(days.unpaidLeaveDays) !== (payroll.unpaidLeaveDays ?? 0) ||
+      num(days.paidLeaveDays) !== (payroll.paidLeaveDays ?? 0));
+  const punctualityBonus = payroll.punctualityBonus ?? 0;
 
-  const gross = basicSalary + num(allowances) + num(bonuses);
+  const gross = basicSalary + num(allowances) + num(bonuses) + punctualityBonus;
   const absentDeduction = num(days.absentDays) * absentRate;
   const unpaidDeduction = num(days.unpaidLeaveDays) * unpaidRate;
-  const lateDeduction = lateChanged ? 0 : payroll.lateDeduction ?? 0;
+  const lateDeduction = perMinute
+    ? Math.round(num(lateMinutes) * minuteRate * 100) / 100
+    : lateChanged
+      ? 0
+      : payroll.lateDeduction ?? 0;
   const tax = customTax ? num(taxAmount) : autoTax;
   const totalDeductions = absentDeduction + unpaidDeduction + lateDeduction + tax + num(manualDeduction);
   const net = Math.max(0, gross - totalDeductions);
@@ -69,6 +84,8 @@ export default function EditPayrollModal({ payroll, onClose, onSuccess }: EditPa
       ? "Days must be whole numbers of 0 or more."
       : workingDays > 0 && deductedDays > workingDays
         ? `Absent + unpaid leave days (${deductedDays}) cannot exceed working days (${workingDays}).`
+        : perMinute && (num(lateMinutes) < 0 || !Number.isInteger(num(lateMinutes)))
+          ? "Late minutes must be a whole number of 0 or more."
         : [bonuses, allowances, manualDeduction, taxAmount].some((v) => num(v) < 0 || Number.isNaN(num(v)))
           ? "Amounts cannot be negative."
           : !note.trim()
@@ -90,6 +107,7 @@ export default function EditPayrollModal({ payroll, onClose, onSuccess }: EditPa
       unpaidLeaveDays: num(days.unpaidLeaveDays),
       paidLeaveDays: num(days.paidLeaveDays),
       lateDays: num(days.lateDays),
+      ...(perMinute ? { lateMinutes: num(lateMinutes) } : {}),
       deductionNote: note.trim(),
       ...(customTax ? { fbrTaxOverride: num(taxAmount) } : { useAutoFbrTax: true }),
     };
@@ -155,6 +173,30 @@ export default function EditPayrollModal({ payroll, onClose, onSuccess }: EditPa
               </div>
               <p className="text-[11px] text-white/30 mt-1.5">Absent and unpaid leave days are deducted at the daily rate.</p>
             </section>
+
+            {perMinute && (
+              <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="block text-xs font-medium text-white/60 mb-1">Late minutes (after grace, whole month)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={lateMinutes}
+                    onChange={(e) => setLateMinutes(e.target.value)}
+                    className={inputClass}
+                  />
+                  <p className="text-[11px] text-white/30 mt-1">Charged at {rs(minuteRate)} a minute</p>
+                </label>
+                <div className="text-xs">
+                  <span className="block font-medium text-white/60 mb-1">Punctuality bonus</span>
+                  <p className={punctualityBonus > 0 ? "text-emerald-300 font-semibold" : "text-white/50"}>
+                    {punctualityBonus > 0 ? rs(punctualityBonus) : "Not given"}
+                  </p>
+                  {payroll.punctualityNote && <p className="text-[11px] text-white/30 mt-1">{payroll.punctualityNote}</p>}
+                </div>
+              </section>
+            )}
 
             <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
@@ -234,14 +276,21 @@ export default function EditPayrollModal({ payroll, onClose, onSuccess }: EditPa
             <Row label="Basic salary" value={rs(basicSalary)} />
             <Row label="+ Allowances" value={rs(num(allowances))} />
             <Row label="+ Bonus" value={rs(num(bonuses))} />
+            {perMinute && (
+              <Row label="+ Punctuality bonus" value={bonusMayChange ? "checked again on save" : rs(punctualityBonus)} />
+            )}
             <Row label="Gross salary" value={rs(gross)} strong />
             <Row label={`− Absent (${num(days.absentDays)} days)`} value={rs(absentDeduction)} negative />
             <Row label={`− Unpaid leave (${num(days.unpaidLeaveDays)} days)`} value={rs(unpaidDeduction)} negative />
-            <Row label="− Late" value={lateChanged ? "recalculated on save" : rs(lateDeduction)} negative />
+            <Row
+              label={perMinute ? `− Late (${num(lateMinutes)} min)` : "− Late"}
+              value={lateChanged ? "recalculated on save" : rs(lateDeduction)}
+              negative
+            />
             <Row label={`− FBR tax${customTax ? " (custom)" : ""}`} value={rs(tax)} negative />
             <Row label="− Other deduction" value={rs(num(manualDeduction))} negative />
             <div className="flex justify-between border-t border-indigo-500/20 pt-1 font-bold text-sm text-indigo-300">
-              <span>{lateChanged ? "Estimated net salary" : "Net salary"}</span>
+              <span>{lateChanged || bonusMayChange ? "Estimated net salary" : "Net salary"}</span>
               <span>{rs(net)}</span>
             </div>
           </div>

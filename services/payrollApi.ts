@@ -26,6 +26,14 @@ export interface PayrollDTO {
   totalBonuses?: number;
   totalDeductions?: number;
   lateDeduction?: number;
+  /** Late minutes after the grace period, whole month. Empty = payroll made under the old per-late rule */
+  lateMinutes?: number | null;
+  /** Latest check-in of the month, minutes after shift start */
+  latestLateMinutes?: number | null;
+  /** Daily rate divided by shift minutes */
+  lateMinuteRate?: number | null;
+  punctualityBonus?: number | null;
+  punctualityNote?: string | null;
   fbrTaxDeduction?: number;
   taxDeduction?: number;
   unpaidLeaveDeduction?: number;
@@ -70,6 +78,7 @@ export interface UpdatePayrollPayload {
   unpaidLeaveDays?: number;
   paidLeaveDays?: number;
   lateDays?: number;
+  lateMinutes?: number;
   deductionNote?: string;
   status?: string;
 }
@@ -102,6 +111,10 @@ export interface PayrollPolicyDTO {
   unpaidLeaveDeductionRule?: string;
   absentDeductionRule?: string;
   incomeTaxRule?: string;
+  /** Monthly punctuality bonus; 0 or empty = off */
+  punctualityBonusAmount?: number | null;
+  /** A check-in later than this many minutes after shift start cancels the bonus */
+  bonusLateLimitMinutes?: number | null;
   isActive: boolean;
   description?: string;
   createdAt?: string;

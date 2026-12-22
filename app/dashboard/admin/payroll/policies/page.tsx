@@ -16,8 +16,8 @@ export default function PayrollPoliciesPage() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<PayrollPolicyDTO | null>(null);
 
-  const [freeLates, setFreeLates] = useState<number>(3);
-  const [deductionPerLate, setDeductionPerLate] = useState<number>(100);
+  const [bonusAmount, setBonusAmount] = useState<number>(0);
+  const [bonusLateLimit, setBonusLateLimit] = useState<number>(30);
   const [unpaidLeavePct, setUnpaidLeavePct] = useState<number>(100);
   const [absentPct, setAbsentPct] = useState<number>(100);
   const [taxEnabled, setTaxEnabled] = useState<boolean>(true);
@@ -73,8 +73,8 @@ export default function PayrollPoliciesPage() {
   };
 
   const resetForm = () => {
-    setFreeLates(3);
-    setDeductionPerLate(100);
+    setBonusAmount(0);
+    setBonusLateLimit(30);
     setUnpaidLeavePct(100);
     setAbsentPct(100);
     setTaxEnabled(true);
@@ -88,8 +88,9 @@ export default function PayrollPoliciesPage() {
   const openEditModal = (policy: PayrollPolicyDTO) => {
     setEditingPolicy(policy);
     const { lates, unpaid, absent, tax } = parsePolicyJson(policy);
-    setFreeLates(lates.freeLates ?? 3);
-    setDeductionPerLate(lates.deductionPerLate ?? 100);
+    void lates;
+    setBonusAmount(policy.punctualityBonusAmount ?? 0);
+    setBonusLateLimit(policy.bonusLateLimitMinutes ?? 30);
     setUnpaidLeavePct(unpaid.deductionPercentage ?? 100);
     setAbsentPct(absent.deductionPercentage ?? 100);
     setTaxEnabled(tax.enabled !== false);
@@ -100,7 +101,10 @@ export default function PayrollPoliciesPage() {
   };
 
   const buildPayload = () => ({
-    lateDeductionRule: JSON.stringify({ freeLates: Number(freeLates), deductionPerLate: Number(deductionPerLate) }),
+    // Only used for payrolls made before the per-minute rule; kept as it was
+    lateDeductionRule: (showEditModal && editingPolicy?.lateDeductionRule) || JSON.stringify({ freeLates: 3, deductionPerLate: 100 }),
+    punctualityBonusAmount: Number(bonusAmount),
+    bonusLateLimitMinutes: Number(bonusLateLimit),
     unpaidLeaveDeductionRule: JSON.stringify({ deductionPercentage: Number(unpaidLeavePct) }),
     absentDeductionRule: JSON.stringify({ deductionPercentage: Number(absentPct) }),
     incomeTaxRule: JSON.stringify({
@@ -176,7 +180,7 @@ export default function PayrollPoliciesPage() {
             </Link>
             <div>
               <h1 className="text-xl font-semibold text-white/90">Payroll Policies</h1>
-              <p className="text-xs text-white/40 mt-0.5">Manage deduction rules, late penalties & tax percentage</p>
+              <p className="text-xs text-white/40 mt-0.5">Late deduction per minute, punctuality bonus, absence rules and tax</p>
             </div>
           </div>
           <button
@@ -199,9 +203,13 @@ export default function PayrollPoliciesPage() {
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2">
               <div className="bg-white/[0.03] border border-white/[0.06] p-4 rounded-xl">
-                <span className="text-[11px] font-semibold text-white/30 uppercase tracking-wide block mb-2">Late Penalty</span>
-                <p className="text-sm font-bold text-white/90">Rs. {activeRules.lates.deductionPerLate}</p>
-                <p className="text-xs text-white/50 mt-1">{activeRules.lates.freeLates} free lates per month</p>
+                <span className="text-[11px] font-semibold text-white/30 uppercase tracking-wide block mb-2">Late &amp; Punctuality</span>
+                <p className="text-sm font-bold text-white/90">Per minute after grace</p>
+                <p className="text-xs text-white/50 mt-1">
+                  {activePolicy?.punctualityBonusAmount
+                    ? `Bonus Rs. ${activePolicy.punctualityBonusAmount.toLocaleString()} (limit ${activePolicy.bonusLateLimitMinutes ?? 30} min)`
+                    : "Punctuality bonus off"}
+                </p>
               </div>
               <div className="bg-white/[0.03] border border-white/[0.06] p-4 rounded-xl">
                 <span className="text-[11px] font-semibold text-white/30 uppercase tracking-wide block mb-2">Unpaid Leave Rate</span>
@@ -240,7 +248,7 @@ export default function PayrollPoliciesPage() {
             <table className="w-full text-sm min-w-[650px]">
               <thead>
                 <tr className="border-b border-white/[0.06]">
-                  {["Description", "Late Penalty", "Unpaid / Absent Rate", "Income Tax", "Status", ""].map((h) => (
+                  {["Description", "Late & Bonus", "Unpaid / Absent Rate", "Income Tax", "Status", ""].map((h) => (
                     <th key={h} className={`px-5 py-3.5 text-white/30 uppercase text-[11px] font-medium ${h === "" ? "text-right" : "text-left"}`}>
                       {h}
                     </th>
@@ -255,8 +263,10 @@ export default function PayrollPoliciesPage() {
                     <tr key={policy.id} className="hover:bg-white/[0.02] transition">
                       <td className="px-5 py-4 font-medium text-white/85">{policy.description || `Policy #${policy.id}`}</td>
                       <td className="px-5 py-4 text-xs text-white/60">
-                        <div>{rules.lates.freeLates} Free Lates</div>
-                        <div className="text-white/40">Rs. {rules.lates.deductionPerLate} / late after</div>
+                        <div>Late: per minute</div>
+                        <div className="text-white/40">
+                          {policy.punctualityBonusAmount ? `Bonus Rs. ${policy.punctualityBonusAmount.toLocaleString()}` : "No bonus"}
+                        </div>
                       </td>
                       <td className="px-5 py-4 text-xs text-white/60">
                         <div>Unpaid: {rules.unpaid.deductionPercentage}%</div>
@@ -303,7 +313,7 @@ export default function PayrollPoliciesPage() {
           onClick={() => { setShowCreateModal(false); setShowEditModal(false); }}
         >
           <div
-            className="bg-[#13151e] border border-white/[0.08] rounded-2xl shadow-2xl w-full max-w-lg p-6"
+            className="bg-[#13151e] border border-white/[0.08] rounded-2xl shadow-2xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-base font-semibold text-white/90 mb-5">
@@ -324,17 +334,31 @@ export default function PayrollPoliciesPage() {
               </div>
 
               <div className="border-t border-white/[0.06] pt-4">
-                <h3 className="text-[11px] font-bold text-white/40 uppercase tracking-widest mb-3">⏰ Late Arrival Rules</h3>
+                <h3 className="text-[11px] font-bold text-white/40 uppercase tracking-widest mb-3">⏰ Late Arrival</h3>
+                <p className="text-xs text-white/50 leading-relaxed">
+                  Late time is charged per minute after the grace period (set in Office Hours).
+                  Per-minute rate = daily rate ÷ shift hours ÷ 60. Example: daily rate Rs. 2,000 and a
+                  9-hour shift = Rs. 3.70 a minute, so 5 minutes late = Rs. 18.52.
+                </p>
+              </div>
+
+              <div className="border-t border-white/[0.06] pt-4">
+                <h3 className="text-[11px] font-bold text-white/40 uppercase tracking-widest mb-3">🏆 Punctuality Bonus (monthly)</h3>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-white/50 mb-1">Allowed Free Lates</label>
-                    <input type="number" min="0" value={freeLates} onChange={(e) => setFreeLates(Number(e.target.value))} className={inputClass} required />
+                    <label className="block text-xs text-white/50 mb-1">Bonus Amount (Rs.)</label>
+                    <input type="number" min="0" value={bonusAmount} onChange={(e) => setBonusAmount(Number(e.target.value))} className={inputClass} required />
+                    <p className="text-[10px] text-white/30 mt-1">Set to 0 to switch the bonus off</p>
                   </div>
                   <div>
-                    <label className="block text-xs text-white/50 mb-1">Deduction Per Late (Rs.)</label>
-                    <input type="number" min="0" value={deductionPerLate} onChange={(e) => setDeductionPerLate(Number(e.target.value))} className={inputClass} required />
+                    <label className="block text-xs text-white/50 mb-1">Late Limit (minutes after start)</label>
+                    <input type="number" min="0" max="600" value={bonusLateLimit} onChange={(e) => setBonusLateLimit(Number(e.target.value))} className={inputClass} required />
+                    <p className="text-[10px] text-white/30 mt-1">30 = a check-in after 6:30 PM loses it</p>
                   </div>
                 </div>
+                <p className="text-[11px] text-white/40 mt-2">
+                  Paid when the month has no absent day, no leave of any kind, and no check-in later than the limit.
+                </p>
               </div>
 
               <div className="border-t border-white/[0.06] pt-4">

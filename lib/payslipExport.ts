@@ -356,6 +356,7 @@ export function openPayslipPrintView(p: PayrollDTO, rawEmployeeName: string) {
       <tbody>
         <tr class="row-earning"><td>Base salary</td><td class="num">${fmt(p.salary)}</td></tr>
         <tr class="row-earning"><td>Bonuses</td><td class="num">${fmt(p.bonuses)}</td></tr>
+        ${(p.punctualityBonus || 0) > 0 ? `<tr class="row-earning"><td>Punctuality bonus</td><td class="num">${fmt(p.punctualityBonus ?? 0)}</td></tr>` : ""}
       </tbody>
     </table>
 
@@ -365,7 +366,7 @@ export function openPayslipPrintView(p: PayrollDTO, rawEmployeeName: string) {
         <tr><th>Description</th><th class="num">Amount (${COMPANY.currency})</th></tr>
       </thead>
       <tbody>
-        <tr class="row-deduction"><td>Late deduction</td><td class="num">${fmt(lateDeduction)}</td></tr>
+        <tr class="row-deduction"><td>Late deduction${p.lateMinutes != null ? ` (${p.lateMinutes} min)` : ""}</td><td class="num">${fmt(lateDeduction)}</td></tr>
         ${optionalRow(`Absent (${p.absentDays || 0} days)`, absentDeduction)}
         ${optionalRow(`Unpaid leave (${p.unpaidLeaveDays || 0} days)`, unpaidLeaveDeduction)}
         <tr class="row-deduction"><td>FBR tax deduction</td><td class="num">${fmt(fbrTaxDeduction)}</td></tr>

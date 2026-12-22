@@ -153,10 +153,21 @@ export default function PayslipModal({
                 <span className="text-gray-500">Total Bonuses:</span>
                 <span className="font-medium">PKR {fmtMoney(payroll.totalBonuses || payroll.bonuses)}</span>
               </div>
+              {(payroll.punctualityBonus || 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Punctuality Bonus:</span>
+                  <span className="font-medium text-emerald-700">PKR {fmtMoney(payroll.punctualityBonus)}</span>
+                </div>
+              )}
+              {payroll.lateMinutes != null && !(payroll.punctualityBonus || 0) && payroll.punctualityNote?.startsWith("Not eligible") && (
+                <p className="text-[11px] text-gray-400">Punctuality bonus {payroll.punctualityNote.charAt(0).toLowerCase() + payroll.punctualityNote.slice(1)}</p>
+              )}
 
               <div className="border-t border-gray-100 pt-2 mt-2 space-y-1.5 text-xs">
                 <div className="flex justify-between text-red-600">
-                  <span className="text-gray-500">Late Deduction:</span>
+                  <span className="text-gray-500">
+                    Late Deduction{payroll.lateMinutes != null ? ` (${payroll.lateMinutes} min)` : ""}:
+                  </span>
                   <span className="font-medium">- PKR {fmtMoney(lateDeduction)}</span>
                 </div>
                 <div className="flex justify-between text-red-600">
