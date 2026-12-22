@@ -7,6 +7,7 @@ import { useAuthStore } from "@/store/authStore";
 import {
   leaveApi,
   leavePolicyApi,
+  punctualityBonusApi,
   LeaveDto,
   LeaveBalanceDto,
   LeavePolicyDto,
@@ -131,6 +132,13 @@ export default function EmployeeLeavePage() {
     queryKey: ["leave-policies"],
     queryFn: () => leavePolicyApi.getAll(),
     staleTime: 5 * 60_000,
+  });
+
+  const bonusQuery = useQuery({
+    queryKey: ["punctuality-bonus-me"],
+    queryFn: () => punctualityBonusApi.me(),
+    staleTime: 60_000,
+    retry: false,
   });
 
   const serverBalanceQuery = useQuery({
@@ -291,6 +299,26 @@ export default function EmployeeLeavePage() {
   };
 
   const requestedDays = inclusiveDays(form.startDate, form.endDate);
+
+  // Any approved leave, paid or unpaid, ends the punctuality bonus for that month.
+  const bonusWarning = useMemo(() => {
+    const info = bonusQuery.data;
+    if (!info || !(Number(info.amount) > 0) || !form.startDate || !form.endDate || form.endDate < form.startDate) return null;
+    const months = new Set<string>();
+    const day = new Date(`${form.startDate}T00:00:00`);
+    const end = new Date(`${form.endDate}T00:00:00`);
+    for (let i = 0; day <= end && i < 400; i++) {
+      if (day.getDay() !== 0 && day.getDay() !== 6) {
+        months.add(`${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}`);
+      }
+      day.setDate(day.getDate() + 1);
+    }
+    const label = (m: string) =>
+      new Date(`${m}-01T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    const atRisk = [...months].filter((m) => !info.lostMonths?.[m]).map(label);
+    if (atRisk.length === 0) return null;
+    return { months: atRisk.join(" and "), amount: Number(info.amount).toLocaleString("en-US") };
+  }, [bonusQuery.data, form.startDate, form.endDate]);
 
   const advanceNoticeDiff = useMemo(() => {
     if (!form.startDate || !selectedPolicy || selectedPolicy.applyBeforeDays == null || selectedPolicy.applyBeforeDays <= 0) return null;
@@ -466,7 +494,7 @@ export default function EmployeeLeavePage() {
             <div className="sm:col-span-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-[11px] text-white/50 space-y-1">
               <p className="text-white/70 font-medium text-xs">Policy: UNPAID</p>
               <ul className="list-disc list-inside space-y-0.5">
-                <li>No fixed quota — not deducted from any leave balance.</li>
+                <li>No fixed quota, not deducted from any leave balance.</li>
                 <li>Available to all employees, including those on probation.</li>
               </ul>
             </div>
@@ -503,6 +531,18 @@ export default function EmployeeLeavePage() {
                   {advanceNoticeDiff.diffDays <= 0
                     ? " Your chosen start date is today or in the past."
                     : ` Your chosen start date is only ${advanceNoticeDiff.diffDays} day(s) away.`}
+                </p>
+              </div>
+            </div>
+          )}
+          {bonusWarning && (
+            <div className="sm:col-span-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300 flex items-start gap-3">
+              <span className="text-lg leading-none mt-0.5">🏆</span>
+              <div>
+                <p className="font-semibold text-amber-200">Punctuality bonus</p>
+                <p className="text-amber-300/80 text-xs mt-0.5">
+                  If this leave is approved, you will not get the {bonusWarning.months} punctuality bonus
+                  (Rs. {bonusWarning.amount}). The bonus is only paid in a month with no leave and no absence.
                 </p>
               </div>
             </div>

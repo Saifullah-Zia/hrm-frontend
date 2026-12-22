@@ -259,6 +259,17 @@ async function apiFetchLeaveListQuiet(path: string): Promise<LeaveDto[]> {
   }
 }
 
+/** The signed-in person's punctuality bonus: amount (0 = off) and months already lost ("2026-12" -> reason). */
+export interface PunctualityBonusInfo {
+  amount: number;
+  lateLimitMinutes: number;
+  lostMonths: Record<string, string>;
+}
+
+export const punctualityBonusApi = {
+  me: (): Promise<PunctualityBonusInfo> => apiFetch<PunctualityBonusInfo>("/api/punctuality-bonus/me"),
+};
+
 export const leavePolicyApi = {
   getAll: (): Promise<LeavePolicyDto[]> => apiFetch<LeavePolicyDto[]>("/api/leave/policy"),
   getByType: (leaveType: string): Promise<LeavePolicyDto> =>
