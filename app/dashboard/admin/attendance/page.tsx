@@ -3,13 +3,15 @@ import DeviceStatusBadge from "@/app/components/DeviceStatusBadge";
 import DailySummaryButton from "@/app/components/DailySummaryButton";
 import BulkTimeFixButton from "@/app/components/BulkTimeFixButton";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, type ReactNode } from "react";
+import { CalendarRange, Download, Lock, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useAuthStore } from "@/store/authStore";
 import { attendanceApi, AttendanceDTO } from "@/services/attendanceApi";
 import apiClient from "@/lib/apiClient";
 import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import { exportMonthlyAttendanceCsv } from "@/lib/attendanceExport";
 import { missingEmployeeIdNote } from "@/lib/employeeId";
+import { primaryButton, toolbarButton } from "@/lib/buttonStyles";
 import {
   getUsersWithPermissions,
   setWebCheckInAccess,
@@ -23,55 +25,81 @@ import { hasRealCheckIn, hasRealCheckOut } from "@/lib/officeHours";
 
 type SystemUser = { id: number; name: string; email: string; role: string; positionTitle?: string | null; employeeCode?: string | null };
 
+interface WeekBucket { label: string; dateRange: string; attended: number; absent: number; total: number; pct: number; }
+
 /* ─── constants ─────────────────────────────────────────────────────────────── */
 
-const STATUS_COLORS: Record<string, string> = {
-  PRESENT: "bg-emerald-500/15 text-emerald-400 border-emerald-500/20",
-  ABSENT:  "bg-rose-500/15 text-rose-400 border-rose-500/20",
-  LATE:    "bg-amber-500/15 text-amber-400 border-amber-500/20",
-  ON_LEAVE: "bg-blue-500/15 text-blue-400 border-blue-500/20",
-  UNPAID_LEAVE: "bg-purple-500/15 text-purple-400 border-purple-500/20",
+const STATUS_LABEL: Record<string, string> = {
+  PRESENT: "Present",
+  LATE: "Late",
+  ABSENT: "Absent",
+  ON_LEAVE: "On leave",
+  UNPAID_LEAVE: "Unpaid leave",
+  HOLIDAY: "Holiday",
 };
-const STATUS_DOT: Record<string, string> = {
-  PRESENT: "bg-emerald-400",
-  ABSENT:  "bg-rose-400",
-  LATE:    "bg-amber-400",
-  ON_LEAVE: "bg-blue-400",
-  UNPAID_LEAVE: "bg-purple-400",
+
+const STATUS_BADGE: Record<string, string> = {
+  PRESENT: "bg-emerald-500/10 text-emerald-300",
+  LATE: "bg-amber-500/10 text-amber-300",
+  ABSENT: "bg-rose-500/10 text-rose-300",
+  ON_LEAVE: "bg-sky-500/10 text-sky-300",
+  UNPAID_LEAVE: "bg-violet-500/10 text-violet-300",
+  HOLIDAY: "bg-white/[0.06] text-white/60",
 };
+
+/** Status tabs above the table. "LEAVE" covers paid and unpaid leave. */
+const STATUS_TABS = [
+  { key: "ALL", label: "All" },
+  { key: "PRESENT", label: "Present" },
+  { key: "LATE", label: "Late" },
+  { key: "ABSENT", label: "Absent" },
+  { key: "LEAVE", label: "Leave" },
+  { key: "HOLIDAY", label: "Holiday" },
+] as const;
+
+const matchesStatus = (status: string, tab: string) =>
+  tab === "ALL" || (tab === "LEAVE" ? status === "ON_LEAVE" || status === "UNPAID_LEAVE" : status === tab);
+
+const LEAVE_OPTIONS = [
+  { value: "CASUAL", label: "Casual (uses 1 casual day)" },
+  { value: "ANNUAL", label: "Annual (uses 1 annual day)" },
+  { value: "SICK", label: "Sick (uses 1 sick day)" },
+  { value: "EIDULFITAR", label: "Eid ul Fitr (uses 1 Eid ul Fitr day)" },
+  { value: "EIDULAZHA", label: "Eid ul Azha (uses 1 Eid ul Azha day)" },
+  { value: "UNPAID", label: "Unpaid (no balance used)" },
+];
+
+const INPUT =
+  "w-full h-9 rounded-md border border-white/10 bg-white/[0.03] px-3 text-sm text-white/90 placeholder:text-white/30 focus:border-white/25 focus:outline-none";
+const LABEL = "mb-1.5 block text-xs text-white/50";
+const SECONDARY = "inline-flex h-9 items-center justify-center rounded-md border border-white/10 px-4 text-sm text-white/60 hover:bg-white/[0.05] hover:text-white/85 transition-colors";
 
 /* ─── helpers ────────────────────────────────────────────────────────────────── */
 
+/** Backend sends Pakistan wall-clock time without a zone ("2026-07-09T17:03:00"), so read the digits directly. */
 const formatTime = (dt: string) => {
-  if (!dt) return "—";
-  // Backend sends a naive PKT wall-clock LocalDateTime string,
-  // e.g. "2026-07-09T17:03:00" — this is ALREADY Pakistan time.
-  // Do NOT use `new Date(dt)` here: without a timezone marker (no "Z", no offset),
-  // the JS Date object interprets it in the browser's local timezone, then
-  // re-applying `timeZone: "Asia/Karachi"` on top double-converts it and
-  // produces the wrong hour (this was the bug — 5:03 PM showing as 12:03 PM).
-  //
-  // Instead, extract the hour/minute directly from the string — no Date
-  // object, no timezone math, no ambiguity.
-  const match = dt.match(/T(\d{2}):(\d{2})/);
-  if (!match) return "—";
-
+  const match = dt?.match(/T(\d{2}):(\d{2})/);
+  if (!match) return "";
   let hours = parseInt(match[1], 10);
-  const minutes = match[2];
   const period = hours >= 12 ? "PM" : "AM";
-  hours = hours % 12;
-  if (hours === 0) hours = 12;
-
-  return `${hours}:${minutes} ${period}`;
+  hours = hours % 12 || 12;
+  return `${hours}:${match[2]} ${period}`;
 };
 
-const formatDate = (d: string) => {
-  if (!d) return "—";
-  // Force local-time parsing to avoid UTC-offset shifting the date back by one day
-  return new Date(d + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+const formatDate = (d: string) =>
+  d ? new Date(d + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) : "";
+
+const formatShortDate = (d: string) =>
+  new Date(d + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+const monthTitle = (month: string) => {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
 };
 
-/** Monday of the ISO week containing date */
+const initialsOf = (name: string) => name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
+
+/** Monday of the week containing date */
 const weekStart = (date: Date): Date => {
   const d = new Date(date);
   const day = d.getDay();
@@ -80,19 +108,40 @@ const weekStart = (date: Date): Date => {
   return d;
 };
 
-/** Count Mon–Fri days between start and end (inclusive) */
-const workdaysBetween = (start: Date, end: Date): number => {
-  let count = 0;
-  const cur = new Date(start);
-  while (cur <= end) {
-    const dow = cur.getDay();
-    if (dow !== 0 && dow !== 6) count++;
-    cur.setDate(cur.getDate() + 1);
-  }
-  return count;
-};
+/* ─── small pieces ───────────────────────────────────────────────────────────── */
 
-interface WeekBucket { label: string; dateRange: string; attended: number; absent: number; total: number; pct: number; }
+function Panel({ title, description, onClose, children }: { title: string; description: ReactNode; onClose: () => void; children: ReactNode }) {
+  return (
+    <section className="mb-6 rounded-lg border border-white/[0.08] bg-[#13151c]">
+      <div className="flex items-start justify-between gap-4 border-b border-white/[0.06] px-5 py-4">
+        <div>
+          <h2 className="text-[15px] font-semibold text-white/90">{title}</h2>
+          <p className="mt-1 max-w-2xl text-[13px] text-white/45">{description}</p>
+        </div>
+        <button onClick={onClose} title="Close" className="rounded p-1 text-white/40 hover:bg-white/[0.06] hover:text-white/80">
+          <X size={16} />
+        </button>
+      </div>
+      <div className="px-5 py-5">{children}</div>
+    </section>
+  );
+}
+
+function Switch({ on, onClick, disabled, title, tone }: { on: boolean; onClick: () => void; disabled?: boolean; title: string; tone: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      title={title}
+      onClick={onClick}
+      disabled={disabled}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:cursor-wait disabled:opacity-60 ${on ? tone : "bg-white/15"}`}
+    >
+      <span className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${on ? "translate-x-4" : ""}`} />
+    </button>
+  );
+}
 
 /* ─── component ──────────────────────────────────────────────────────────────── */
 
@@ -105,14 +154,11 @@ export default function AttendanceOverviewPage() {
   const [users, setUsers]               = useState<SystemUser[]>([]);
   const [loading, setLoading]           = useState(true);
 
-  // Pagination State
   const [page, setPage]                 = useState(0);
   const [pageSize, setPageSize]         = useState(10);
 
   const [month, setMonth]               = useState(() => new Date().toISOString().slice(0, 7));
   const [search, setSearch]             = useState("");
-  const [idSearch, setIdSearch]         = useState("");
-  const [nameSearch, setNameSearch]     = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [startDate, setStartDate]       = useState("");
   const [endDate, setEndDate]           = useState("");
@@ -131,29 +177,34 @@ export default function AttendanceOverviewPage() {
     checkOut: "",
   });
 
-  // ── Manual attendance marking (admin backup for scheduled job) ──────────────
+  // Mark attendance for a date range (backup for the nightly job)
   const [showManualMark, setShowManualMark] = useState(false);
   const [manualRange, setManualRange]       = useState({ startDate: "", endDate: "" });
   const [manualUserIds, setManualUserIds]   = useState<number[]>([]); // empty = all tracked employees
   const [manualLoading, setManualLoading]   = useState(false);
 
-  // ── Web Check-In Access management ──────────────────────────────────────────
+  // Web check-in and remote access
   const [showAccessPanel, setShowAccessPanel]       = useState(false);
   const [permissions, setPermissions]               = useState<UserWithPermission[]>([]);
   const [permLoading, setPermLoading]               = useState(false);
   const [permTogglingId, setPermTogglingId]         = useState<number | null>(null);
+  const [permSearch, setPermSearch]                 = useState("");
 
   const isAdminOrSuperAdmin = () => {
     const role = user?.role?.toUpperCase();
     return role === "ADMIN" || role === "SUPERADMIN";
   };
 
-  // ── Load web check-in permissions when panel opens ──────────────────────────
+  const openPanel = (which: "mark" | "form" | "access" | null) => {
+    setShowManualMark(which === "mark");
+    setShowForm(which === "form");
+    setShowAccessPanel(which === "access");
+  };
+
   const loadPermissions = useCallback(async () => {
     setPermLoading(true);
     try {
       const all = await getUsersWithPermissions();
-      // Keep only non-admin employees
       setPermissions(all.filter(u => u.role?.toUpperCase() !== "ADMIN" && u.role?.toUpperCase() !== "SUPERADMIN"));
     } catch {
       setToast({ message: "Failed to load access permissions", type: "error" });
@@ -170,10 +221,8 @@ export default function AttendanceOverviewPage() {
     setPermTogglingId(userId);
     try {
       await setWebCheckInAccess(userId, !currentValue);
-      setPermissions(prev =>
-        prev.map(u => u.id === userId ? { ...u, webCheckInAllowed: !currentValue } : u)
-      );
-      setToast({ message: `Web check-in ${!currentValue ? "enabled" : "disabled"} successfully.`, type: "success" });
+      setPermissions(prev => prev.map(u => u.id === userId ? { ...u, webCheckInAllowed: !currentValue } : u));
+      setToast({ message: `Web check-in ${!currentValue ? "turned on" : "turned off"}.`, type: "success" });
     } catch {
       setToast({ message: "Failed to update access", type: "error" });
     } finally {
@@ -185,20 +234,14 @@ export default function AttendanceOverviewPage() {
     setPermTogglingId(userId);
     try {
       await setOutsideAccess(userId, !currentValue);
-      setPermissions(prev =>
-        prev.map(u => u.id === userId ? { ...u, outsideAccessAllowed: !currentValue } : u)
-      );
-      setToast({ message: `Remote access (outside office Wi-Fi) ${!currentValue ? "enabled" : "disabled"}.`, type: "success" });
+      setPermissions(prev => prev.map(u => u.id === userId ? { ...u, outsideAccessAllowed: !currentValue } : u));
+      setToast({ message: !currentValue ? "Can now open HRM from anywhere." : "Limited to the office Wi-Fi.", type: "success" });
     } catch {
       setToast({ message: "Failed to update remote access permission", type: "error" });
     } finally {
       setPermTogglingId(null);
     }
   };
-
-  /* ── auto-hide toast ── */
-  useEffect(() => {
-  }, [toast]);
 
   /* ── Load only the dates on screen: at least 90 days, wider when an older month or filter is chosen ── */
   const { rangeStart, rangeEnd } = useMemo(() => {
@@ -239,79 +282,60 @@ export default function AttendanceOverviewPage() {
     }
   }, []);
 
-  /* ── Manual refresh handler ── */
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     await fetchAllAndUsers();
     setRefreshing(false);
   }, [fetchAllAndUsers]);
 
-  /* ── fetch attendance + users in parallel on mount ── */
   useEffect(() => {
     setLoading(true);
     fetchAllAndUsers().finally(() => setLoading(false));
   }, [fetchAllAndUsers]);
 
-  /* ── Auto-poll every 60 s so check-outs appear without page reload ── */
+  /* ── Poll every 60 s so check-outs appear without a page reload ── */
   useVisibleInterval(refreshRecentDays, 60_000);
 
-  // Reset page to 0 when filters change to avoid empty pages
   useEffect(() => {
     setPage(0);
-  }, [search, idSearch, nameSearch, statusFilter, startDate, endDate]);
+  }, [search, statusFilter, startDate, endDate]);
 
-  /* ── userId → name map ── */
   const userMap = useMemo(() => {
     const m = new Map<number, SystemUser>();
     users.forEach(u => m.set(u.id, u));
     return m;
   }, [users]);
 
-  /* ── tracked (non-admin) employees, used for manual-mark employee picker ── */
+  /* ── tracked (non-admin) employees ── */
   const trackedEmployees = useMemo(
     () => users.filter(u => u.role?.toUpperCase() !== "ADMIN" && u.role?.toUpperCase() !== "SUPERADMIN"),
     [users]
   );
 
-  /* ── overall stats (loaded date range) ── */
-  const stats = useMemo(() => {
-    const total   = records.length;
-    const present = records.filter(r => r.status === "PRESENT").length;
-    const absent  = records.filter(r => r.status === "ABSENT").length;
-    const late    = records.filter(r => r.status === "LATE").length;
-    const rate    = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
-    return { total, present, absent, late, rate };
-  }, [records]);
-
-  /* ── monthly records (selected month) ── */
   const monthlyRecords = useMemo(() =>
     records.filter(r => (r.date ?? "").startsWith(month)),
   [records, month]);
 
-  /* ── monthly stats (selected month) ── */
   const monthlyStats = useMemo(() => {
+    const count = (fn: (s: string) => boolean) => monthlyRecords.filter(r => fn(r.status)).length;
     const total   = monthlyRecords.length;
-    const present = monthlyRecords.filter(r => r.status === "PRESENT").length;
-    const absent  = monthlyRecords.filter(r => r.status === "ABSENT").length;
-    const late    = monthlyRecords.filter(r => r.status === "LATE").length;
+    const present = count(s => s === "PRESENT");
+    const late    = count(s => s === "LATE");
+    const absent  = count(s => s === "ABSENT");
+    const leave   = count(s => s === "ON_LEAVE" || s === "UNPAID_LEAVE");
     const rate    = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
-    return { total, present, absent, late, rate };
+    return { total, present, late, absent, leave, rate };
   }, [monthlyRecords]);
 
-  /* ── this-week stats ── */
   const weekStats = useMemo(() => {
-    const today = new Date();
-    const mon = weekStart(today);
+    const mon = weekStart(new Date());
     const fri = new Date(mon); fri.setDate(mon.getDate() + 4); fri.setHours(23, 59, 59, 999);
     const rows = records.filter(r => {
       const d = new Date(r.date + "T00:00:00");
       return d >= mon && d <= fri;
     });
     const attended = rows.filter(r => r.status === "PRESENT" || r.status === "LATE").length;
-    const absent   = rows.filter(r => r.status === "ABSENT").length;
-    const total    = rows.length;
-    const rate     = total ? Math.round((attended / total) * 100) : 0;
-    return { attended, absent, total, rate };
+    return { attended, total: rows.length };
   }, [records]);
 
   const weekBuckets = useMemo((): WeekBucket[] => {
@@ -324,71 +348,61 @@ export default function AttendanceOverviewPage() {
     while (cur <= lastDay) {
       const wMon = weekStart(cur);
       const wFri = new Date(wMon); wFri.setDate(wMon.getDate() + 4);
-      const rangeStart = wMon < firstDay ? firstDay : wMon;
-      const rangeEnd   = wFri > lastDay  ? lastDay  : wFri;
-      const rangeLabel = `${rangeStart.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${rangeEnd.toLocaleDateString("en-US", { day: "numeric" })}`;
+      const from = wMon < firstDay ? firstDay : wMon;
+      const to   = wFri > lastDay  ? lastDay  : wFri;
+      const dateRange = `${from.toLocaleDateString("en-US", { month: "short", day: "numeric" })} to ${to.toLocaleDateString("en-US", { day: "numeric" })}`;
       const rows = monthlyRecords.filter(r => {
         const d = new Date(r.date + "T00:00:00");
-        return d >= rangeStart && d <= rangeEnd;
+        return d >= from && d <= to;
       });
       const attended = rows.filter(r => r.status === "PRESENT" || r.status === "LATE").length;
       const absent   = rows.filter(r => r.status === "ABSENT").length;
       const total    = rows.length;
       const pct      = total ? Math.round((attended / total) * 100) : 0;
-      buckets.push({ label: `Week ${weekNum}`, dateRange: rangeLabel, attended, absent, total, pct });
+      buckets.push({ label: `Week ${weekNum}`, dateRange, attended, absent, total, pct });
       const nextMon = new Date(wMon); nextMon.setDate(wMon.getDate() + 7);
       cur = nextMon; weekNum++;
     }
     return buckets;
   }, [monthlyRecords, month]);
 
-  /* ── filtered records ── */
-  const filtered = useMemo(() => {
-    return records
-      .filter(r => {
-        const matchStatus = statusFilter === "ALL" || r.status === statusFilter;
+  /* ── table rows: search + dates first, so the status tabs can show counts ── */
+  const searched = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return records.filter(r => {
+      if (startDate && (r.date ?? "") < startDate) return false;
+      if (endDate && (r.date ?? "") > endDate) return false;
+      if (!q) return true;
+      const u = userMap.get(Number(r.userId));
+      return [u?.name, u?.employeeCode, u?.email].some(v => (v ?? "").toLowerCase().includes(q));
+    });
+  }, [records, search, startDate, endDate, userMap]);
 
-        // ID filter
-        const matchId = idSearch === "" || (userMap.get(Number(r.userId))?.employeeCode ?? "").toLowerCase().includes(idSearch.trim().toLowerCase());
+  const tabCounts = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const t of STATUS_TABS) out[t.key] = searched.filter(r => matchesStatus(r.status, t.key)).length;
+    return out;
+  }, [searched]);
 
-        // Name filter — look up the user name from the map
-        const userName = userMap.get(Number(r.userId))?.name ?? "";
-        const matchName = nameSearch === "" ||
-          userName.toLowerCase().includes(nameSearch.trim().toLowerCase());
+  const filtered = useMemo(() =>
+    searched
+      .filter(r => matchesStatus(r.status, statusFilter))
+      .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") || (a.userId ?? 0) - (b.userId ?? 0)),
+  [searched, statusFilter]);
 
-        // General search (date / status)
-        const matchSearch = search === "" ||
-          r.date?.includes(search) ||
-          r.status?.toLowerCase().includes(search.toLowerCase()) ||
-          String(r.userId).includes(search) ||
-          userName.toLowerCase().includes(search.toLowerCase());
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const visibleRecords = useMemo(() => filtered.slice(page * pageSize, (page + 1) * pageSize), [filtered, page, pageSize]);
+  const hasFilters = !!(search || statusFilter !== "ALL" || startDate || endDate);
+  const clearFilters = () => { setSearch(""); setStatusFilter("ALL"); setStartDate(""); setEndDate(""); };
 
-        // Date range filter
-        const matchStartDate = startDate === "" || (r.date ?? "") >= startDate;
-        const matchEndDate = endDate === "" || (r.date ?? "") <= endDate;
+  const visiblePermissions = useMemo(() => {
+    const q = permSearch.trim().toLowerCase();
+    return q ? permissions.filter(u => `${u.name} ${u.email}`.toLowerCase().includes(q)) : permissions;
+  }, [permissions, permSearch]);
 
-        return matchStatus && matchId && matchName && matchSearch && matchStartDate && matchEndDate;
-      })
-      // Sort newest date first; within same date, keep consistent order by userId
-      .sort((a, b) => {
-        const dateDiff = (b.date ?? "").localeCompare(a.date ?? "");
-        if (dateDiff !== 0) return dateDiff;
-        return (a.userId ?? 0) - (b.userId ?? 0);
-      });
-  }, [records, search, idSearch, nameSearch, statusFilter, startDate, endDate, userMap]);
+  /* ── actions ── */
 
-  const totalElements = filtered.length;
-  const totalPages = Math.max(1, Math.ceil(totalElements / pageSize));
-
-  // visible records for the current page
-  const visibleRecords = useMemo(() => {
-    return filtered.slice(page * pageSize, (page + 1) * pageSize);
-  }, [filtered, page, pageSize]);
-
-  /* ── CRUD ── */
-  // NOTE: This form doubles as the manual check-in / check-out tool for admins —
-  // setting checkIn and/or checkOut here creates a record with those exact PKT
-  // times for the given employee/date (via attendanceApi.create → POST /api/attendance).
+  // Creates a record with exact Pakistan check-in / check-out times (POST /api/attendance).
   const handleCreate = async () => {
     if (!form.userId || !form.date) {
       setToast({ message: "Employee and date are required", type: "error" }); return;
@@ -402,10 +416,10 @@ export default function AttendanceOverviewPage() {
         checkOut: form.checkOut ? `${form.date}T${form.checkOut}:00` : undefined,
       };
       await attendanceApi.create(payload);
-      setToast({ message: "✅ Record saved!", type: "success" });
+      setToast({ message: "Record saved.", type: "success" });
       setShowForm(false);
       setForm({ userId: "", date: new Date().toISOString().split("T")[0], status: "PRESENT", leaveType: "CASUAL", checkIn: "", checkOut: "" });
-      setPage(0); // Go back to first page to see the new entry
+      setPage(0);
       await fetchAllAndUsers();
     } catch (err: any) {
       setToast({ message: err.message || "Failed to save record", type: "error" });
@@ -419,17 +433,13 @@ export default function AttendanceOverviewPage() {
     }
     setExporting(true);
     try {
-      // Exclude ADMIN/SUPERADMIN — they are not tracked for daily attendance.
-      const trackedUsers = users.filter(
-        (u) => u.role?.toUpperCase() !== "ADMIN" && u.role?.toUpperCase() !== "SUPERADMIN"
-      );
       const count = exportMonthlyAttendanceCsv({
         month,
         records: monthlyRecords,
-        users: trackedUsers.map((u) => ({ ...u, designation: u.positionTitle ?? "" })),
+        users: trackedEmployees.map((u) => ({ ...u, designation: u.positionTitle ?? "" })),
       });
-      const noId = trackedUsers.filter((u) => !u.employeeCode).length;
-      setToast({ message: `Exported ${count} record(s) for ${month}.${missingEmployeeIdNote(noId)}`, type: "success" });
+      const noId = trackedEmployees.filter((u) => !u.employeeCode).length;
+      setToast({ message: `Exported ${count} record(s) for ${monthTitle(month)}.${missingEmployeeIdNote(noId)}`, type: "success" });
     } catch {
       setToast({ message: "Could not export attendance CSV.", type: "error" });
     } finally {
@@ -441,7 +451,7 @@ export default function AttendanceOverviewPage() {
     setActionLoading(true);
     try {
       await attendanceApi.delete(id);
-      setToast({ message: "🗑️ Record deleted!", type: "success" });
+      setToast({ message: "Record deleted.", type: "success" });
       setDeleteConfirmId(null);
       await fetchAllAndUsers();
     } catch (err: any) {
@@ -449,7 +459,6 @@ export default function AttendanceOverviewPage() {
     } finally { setActionLoading(false); }
   };
 
-  /* ── Manual attendance marking (backup for scheduled job) — admin/superadmin only ── */
   const handleManualMark = async () => {
     if (!manualRange.startDate || !manualRange.endDate) {
       setToast({ message: "Start and end date are required", type: "error" });
@@ -467,7 +476,7 @@ export default function AttendanceOverviewPage() {
         manualUserIds.length ? manualUserIds : undefined
       );
       setToast({
-        message: `✅ Created: ${result.created} · Updated to leave: ${result.updatedToLeave} · Skipped: ${result.skippedAlreadyHandled} · Weekends skipped: ${result.skippedWeekend}`,
+        message: `Done. Created ${result.created}, changed to leave ${result.updatedToLeave}, already handled ${result.skippedAlreadyHandled}, weekends skipped ${result.skippedWeekend}.`,
         type: "success",
       });
       setShowManualMark(false);
@@ -483,10 +492,12 @@ export default function AttendanceOverviewPage() {
   };
 
   const toggleManualUser = (id: number) => {
-    setManualUserIds(prev =>
-      prev.includes(id) ? prev.filter(uid => uid !== id) : [...prev, id]
-    );
+    setManualUserIds(prev => prev.includes(id) ? prev.filter(uid => uid !== id) : [...prev, id]);
   };
+
+  const admin = isAdminOrSuperAdmin();
+  const firstRow = filtered.length === 0 ? 0 : page * pageSize + 1;
+  const lastRow = Math.min(filtered.length, (page + 1) * pageSize);
 
   /* ────────────────────────────────────────────────────────────────────────────
      RENDER
@@ -494,728 +505,512 @@ export default function AttendanceOverviewPage() {
   return (
     <div className="min-h-screen bg-[#0f1117] p-4 sm:p-6">
 
-      {/* Toast */}
-      {toast && (
-        <Toast
-          message={toast.message}
-          type={toast.type}
-          onClose={() => setToast(null)}
-        />
-      )}
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
-      {/* Delete Confirm Modal */}
+      {/* Delete confirm */}
       {deleteConfirmId && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-[#1a1d28] border border-white/[0.08] rounded-2xl p-6 max-w-sm w-full">
-            <h3 className="text-white/90 font-semibold text-lg mb-2">Delete Record?</h3>
-            <p className="text-white/40 text-sm mb-6">This action cannot be undone.</p>
-            <div className="flex gap-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setDeleteConfirmId(null)}>
+          <div className="w-full max-w-sm rounded-lg border border-white/10 bg-[#171a22] p-5" onClick={e => e.stopPropagation()}>
+            <h3 className="text-[15px] font-semibold text-white/90">Delete this record?</h3>
+            <p className="mt-1.5 text-[13px] text-white/50">The attendance entry is removed for good. Payroll uses whatever is left.</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button onClick={() => setDeleteConfirmId(null)} className={SECONDARY}>Cancel</button>
               <button
                 onClick={() => handleDelete(deleteConfirmId)}
                 disabled={actionLoading}
-                className="flex-1 py-2 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/25 text-sm font-medium hover:bg-rose-500/30 transition-colors disabled:opacity-50"
+                className="inline-flex h-9 items-center rounded-md bg-rose-600 px-4 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
               >
-                {actionLoading ? "Deleting..." : "Yes, Delete"}
-              </button>
-              <button
-                onClick={() => setDeleteConfirmId(null)}
-                className="flex-1 py-2 rounded-xl bg-white/5 text-white/60 border border-white/10 text-sm font-medium hover:bg-white/10 transition-colors"
-              >
-                Cancel
+                {actionLoading ? "Deleting…" : "Delete"}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      <div className="max-w-6xl mx-auto">
+      <div className="mx-auto max-w-6xl">
 
-        {/* Header — stacks vertically on mobile, row on larger screens */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-8">
+        {/* ── Header ── */}
+        <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold text-white/90">Attendance Overview</h1>
-            <p className="text-white/40 text-sm mt-1">Track and manage employee attendance</p>
-            {isAdminOrSuperAdmin() && <DeviceStatusBadge />}
+            <p className="mt-1 text-sm text-white/40">Track and manage employee attendance</p>
           </div>
-          {isAdminOrSuperAdmin() && (
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
-              <DailySummaryButton />
-              <BulkTimeFixButton onDone={handleRefresh} />
-              {/* ── Refresh ── */}
-              <button
-                onClick={handleRefresh}
-                disabled={refreshing || loading}
-                title="Refresh attendance data"
-                className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white/[0.06] text-white/60 border border-white/[0.08] text-sm font-medium hover:bg-white/[0.10] hover:text-white/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed w-full sm:w-auto"
-              >
-                <svg
-                  className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
-                  fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
-                {refreshing ? "Refreshing…" : "Refresh"}
-              </button>
-              <button
-                onClick={() => { setShowManualMark(!showManualMark); setShowForm(false); setShowAccessPanel(false); }}
-                className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/25 text-sm font-medium hover:bg-amber-500/30 transition-colors w-full sm:w-auto"
-              >
-                <span className="text-lg">{showManualMark ? "×" : "🕓"}</span>
-                {showManualMark ? "Cancel" : "Mark Attendance (Range)"}
-              </button>
-              <button
-                onClick={() => { setShowForm(!showForm); setShowManualMark(false); setShowAccessPanel(false); }}
-                className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/25 text-sm font-medium hover:bg-indigo-500/30 transition-colors w-full sm:w-auto"
-                title="Create a record or set a manual check-in/check-out time for an employee"
-              >
-                <span className="text-lg">{showForm ? "×" : "+"}</span>
-                {showForm ? "Cancel" : "Manual Check-In/Out"}
-              </button>
-              <button
-                onClick={() => { setShowAccessPanel(!showAccessPanel); setShowForm(false); setShowManualMark(false); }}
-                className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-violet-500/20 text-violet-400 border border-violet-500/25 text-sm font-medium hover:bg-violet-500/30 transition-colors w-full sm:w-auto"
-              >
-                <span className="text-lg">{showAccessPanel ? "×" : "🔒"}</span>
-                {showAccessPanel ? "Cancel" : "Web Check-In Access"}
-              </button>
-            </div>
+          {admin && (
+            <button onClick={() => openPanel(showManualMark ? null : "mark")} className={primaryButton}>
+              <CalendarRange size={15} />
+              Mark attendance
+            </button>
           )}
         </div>
 
-        {/* ── Weekly Summary + Monthly picker ── */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-          {/* This week card */}
-          <div className="sm:col-span-2 bg-gradient-to-br from-indigo-600/20 to-violet-600/10 border border-indigo-500/20 rounded-2xl p-5 flex flex-col gap-3">
-            <p className="text-indigo-300/70 text-xs font-semibold uppercase tracking-widest">This Week — All Employees</p>
-            <div className="flex flex-wrap items-end gap-6">
-              <div>
-                <p className="text-4xl font-bold text-white/90">{weekStats.attended}</p>
-                <p className="text-white/30 text-xs mt-0.5">attended</p>
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-rose-400/80">{weekStats.absent}</p>
-                <p className="text-white/30 text-xs mt-0.5">absent</p>
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-white/50">{weekStats.total}</p>
-                <p className="text-white/30 text-xs mt-0.5">total records</p>
-              </div>
-            </div>
-            <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
-              <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all duration-700" style={{ width: `${weekStats.rate}%` }} />
-            </div>
-            <p className="text-indigo-300/60 text-xs">{weekStats.rate}% attendance rate this week</p>
-          </div>
-          {/* Month picker */}
-          <div className="bg-[#13151e] border border-white/[0.06] rounded-2xl p-5 flex flex-col justify-between">
-            <p className="text-white/40 text-xs font-semibold uppercase tracking-widest mb-2">Monthly View</p>
-            <input
-              type="month" value={month}
-              onChange={e => setMonth(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/90 focus:outline-none focus:ring-1 focus:ring-indigo-500/50"
-            />
-            {isAdminOrSuperAdmin() && (
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                disabled={loading || exporting || monthlyRecords.length === 0}
-                className="mt-3 w-full flex items-center justify-center gap-2 px-3 py-2 text-sm rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 font-medium hover:bg-emerald-500/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" />
-                </svg>
-                {exporting ? "Exporting…" : "Export CSV"}
-              </button>
-            )}
-            <p className="text-white/30 text-xs mt-2">{monthlyRecords.length} records in selected month</p>
-          </div>
-        </div>
-
-        {/* ── Monthly weekly bar chart ── */}
-        {weekBuckets.length > 0 && (
-          <div className="bg-[#13151e] border border-white/[0.06] rounded-2xl p-4 sm:p-6 mb-6 overflow-x-auto">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-6 min-w-[420px]">
-              <div>
-                <p className="text-white/80 font-semibold text-sm">Weekly Breakdown</p>
-                <p className="text-white/30 text-xs mt-0.5">Attendance per week for the selected month</p>
-              </div>
-              <div className="flex items-center gap-4 text-xs text-white/40">
-                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-indigo-500/70 inline-block" />Attended</span>
-                <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500/40 inline-block" />Absent</span>
-              </div>
-            </div>
-            <div className="flex items-end gap-4 h-36 min-w-[420px]">
-              {weekBuckets.map(bucket => {
-                const barMax = Math.max(...weekBuckets.map(b => b.total), 1);
-                return (
-                  <div key={bucket.label} className="flex-1 flex flex-col items-center gap-2 h-full">
-                    <div className="relative w-full flex-1 flex items-end">
-                      <div className="absolute bottom-0 left-0 right-0 rounded-lg bg-white/[0.04] border border-white/[0.06]" style={{ height: `${(bucket.total / barMax) * 100}%` }} />
-                      <div className="absolute bottom-0 left-0 right-0 rounded-lg bg-gradient-to-t from-indigo-600/80 to-violet-500/60 border border-indigo-500/30 transition-all duration-700" style={{ height: `${(bucket.attended / barMax) * 100}%` }} />
-                      <span className="relative z-10 w-full text-center text-[10px] font-bold text-white/70 mb-1">{bucket.pct}%</span>
-                    </div>
-                    <div className="text-center">
-                      <p className="text-white/60 text-[11px] font-medium">{bucket.label}</p>
-                      <p className="text-white/25 text-[10px]">{bucket.dateRange}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mt-4 grid gap-2 min-w-[420px]" style={{ gridTemplateColumns: `repeat(${weekBuckets.length}, 1fr)` }}>
-              {weekBuckets.map(b => (
-                <div key={b.label} className="rounded-xl bg-white/[0.03] border border-white/[0.05] px-2 py-2 text-center">
-                  <p className="text-emerald-400/80 text-[11px] font-semibold">{b.attended} att</p>
-                  <p className="text-rose-400/70 text-[10px]">{b.absent} abs</p>
-                </div>
-              ))}
-            </div>
+        {admin && (
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <DailySummaryButton />
+            <BulkTimeFixButton onDone={handleRefresh} />
+            <button onClick={handleRefresh} disabled={refreshing || loading} title="Load the latest attendance" className={toolbarButton}>
+              <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
+            <span className="mx-1 hidden h-6 w-px bg-white/10 sm:block" aria-hidden="true" />
+            <button
+              onClick={() => openPanel(showForm ? null : "form")}
+              title="Create a record or set a check-in / check-out time for one employee"
+              className={toolbarButton}
+            >
+              <Plus size={15} />
+              Manual check-in/out
+            </button>
+            <button onClick={() => openPanel(showAccessPanel ? null : "access")} className={toolbarButton}>
+              <Lock size={15} />
+              Web check-in access
+            </button>
           </div>
         )}
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
-          {[
-            { label: "Total Records",    value: monthlyStats.total,    color: "text-white/90",   bg: "bg-white/5" },
-            { label: "Present",          value: monthlyStats.present,  color: "text-emerald-400", bg: "bg-emerald-500/10" },
-            { label: "Late",             value: monthlyStats.late,     color: "text-amber-400",   bg: "bg-amber-500/10" },
-            { label: "Absent",           value: monthlyStats.absent,   color: "text-rose-400",    bg: "bg-rose-500/10" },
-            { label: "Attendance Rate",  value: `${monthlyStats.rate}%`, color: "text-indigo-400", bg: "bg-indigo-500/10" },
-          ].map(stat => (
-            <div key={stat.label} className={`${stat.bg} border border-white/[0.06] rounded-2xl p-4`}>
-              <p className="text-white/40 text-xs mb-1">{stat.label}</p>
-              <p className={`text-2xl font-bold ${stat.color}`}>{stat.value}</p>
-            </div>
-          ))}
-        </div>
+        {admin && <DeviceStatusBadge />}
 
-        {/* ── Manual Attendance Marking Panel (admin/superadmin) ── */}
-        {showManualMark && isAdminOrSuperAdmin() && (
-          <div className="bg-[#13151e] border border-amber-500/20 rounded-2xl p-4 sm:p-6 mb-6">
-            <h2 className="text-white/90 font-semibold mb-1">Manual Attendance Marking</h2>
-            <p className="text-white/40 text-xs mb-4">
-              Backup for the nightly job. Creates missing records as ABSENT and updates stale ABSENT
-              placeholders to ON_LEAVE / UNPAID_LEAVE where approved leave exists. Real check-ins are
-              never touched, and weekends are skipped automatically.
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* ── Mark attendance for a date range ── */}
+        {showManualMark && admin && (
+          <Panel
+            title="Mark attendance for a date range"
+            description="A backup for the nightly job. Employees with no record get marked absent, and absent days that have approved leave are changed to leave. Real check-ins are never changed and weekends are skipped."
+            onClose={() => setShowManualMark(false)}
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:max-w-xl">
               <div>
-                <label className="text-white/50 text-xs mb-1.5 block">Start Date *</label>
-                <input
-                  type="date" value={manualRange.startDate}
-                  onChange={e => setManualRange(p => ({ ...p, startDate: e.target.value }))}
-                  className="w-full bg-white/[0.05] border border-white/[0.08] rounded-xl px-4 py-2.5 text-white/90 text-sm focus:outline-none focus:border-amber-500/50 transition-colors"
-                />
+                <label className={LABEL}>From</label>
+                <input type="date" value={manualRange.startDate} onChange={e => setManualRange(p => ({ ...p, startDate: e.target.value }))} className={INPUT} />
               </div>
               <div>
-                <label className="text-white/50 text-xs mb-1.5 block">End Date *</label>
-                <input
-                  type="date" value={manualRange.endDate}
-                  onChange={e => setManualRange(p => ({ ...p, endDate: e.target.value }))}
-                  className="w-full bg-white/[0.05] border border-white/[0.08] rounded-xl px-4 py-2.5 text-white/90 text-sm focus:outline-none focus:border-amber-500/50 transition-colors"
-                />
+                <label className={LABEL}>To</label>
+                <input type="date" value={manualRange.endDate} onChange={e => setManualRange(p => ({ ...p, endDate: e.target.value }))} className={INPUT} />
               </div>
             </div>
 
-            <div className="mt-4">
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-white/50 text-xs block">
-                  Employees ({manualUserIds.length === 0 ? "all tracked employees" : `${manualUserIds.length} selected`})
+            <div className="mt-5">
+              <div className="mb-1.5 flex items-center justify-between lg:max-w-xl">
+                <label className="text-xs text-white/50">
+                  Employees: {manualUserIds.length === 0 ? "everyone" : `${manualUserIds.length} selected`}
                 </label>
                 {manualUserIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setManualUserIds([])}
-                    className="text-xs text-white/30 hover:text-white/60 transition-colors underline underline-offset-2"
-                  >
-                    Clear (apply to all)
+                  <button type="button" onClick={() => setManualUserIds([])} className="text-xs text-white/40 underline underline-offset-2 hover:text-white/70">
+                    Clear selection
                   </button>
                 )}
               </div>
-              {/* Checkbox list instead of native <select multiple> — much easier to use on mobile/touch */}
-              <div className="w-full bg-white/[0.05] border border-white/[0.08] rounded-xl px-2 py-2 max-h-48 overflow-y-auto">
+              <div className="max-h-52 overflow-y-auto rounded-md border border-white/10 lg:max-w-xl">
                 {trackedEmployees.length === 0 ? (
-                  <p className="text-white/30 text-xs px-2 py-1.5">No employees found</p>
+                  <p className="px-3 py-2 text-xs text-white/40">No employees found</p>
                 ) : (
                   trackedEmployees.map(u => (
-                    <label
-                      key={u.id}
-                      className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-white/[0.04] cursor-pointer transition-colors"
-                    >
+                    <label key={u.id} className="flex cursor-pointer items-center gap-2.5 border-b border-white/[0.05] px-3 py-2 last:border-b-0 hover:bg-white/[0.03]">
                       <input
                         type="checkbox"
                         checked={manualUserIds.includes(u.id)}
                         onChange={() => toggleManualUser(u.id)}
-                        className="w-4 h-4 rounded border-white/20 bg-white/5 accent-amber-500 shrink-0"
+                        className="h-4 w-4 shrink-0 accent-[#FC0175]"
                       />
-                      <span className="text-white/80 text-sm truncate">{u.name}</span>
-                      {u.employeeCode && <span className="text-white/30 text-xs shrink-0">{u.employeeCode}</span>}
+                      <span className="truncate text-sm text-white/80">{u.name}</span>
+                      {u.employeeCode && <span className="ml-auto shrink-0 font-mono text-xs text-white/35">{u.employeeCode}</span>}
                     </label>
                   ))
                 )}
               </div>
+              <p className="mt-1.5 text-xs text-white/35">Leave everyone unticked to run it for all employees.</p>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-3 mt-4">
-              <button
-                onClick={handleManualMark}
-                disabled={manualLoading}
-                className="px-6 py-2 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/25 text-sm font-medium hover:bg-amber-500/30 transition-colors disabled:opacity-50 w-full sm:w-auto"
-              >
-                {manualLoading ? "Processing..." : "Run"}
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+              <button onClick={handleManualMark} disabled={manualLoading} className={primaryButton}>
+                {manualLoading ? "Running…" : "Run"}
               </button>
-              <button
-                onClick={() => setShowManualMark(false)}
-                className="px-6 py-2 rounded-xl bg-white/5 text-white/40 border border-white/10 text-sm font-medium hover:bg-white/10 transition-colors w-full sm:w-auto"
-              >
-                Cancel
-              </button>
+              <button onClick={() => setShowManualMark(false)} className={SECONDARY}>Cancel</button>
             </div>
-          </div>
+          </Panel>
         )}
 
-        {/* Manual Check-In / Check-Out + Create Form (admin/superadmin) */}
-        {showForm && isAdminOrSuperAdmin() && (
-          <div className="bg-[#13151e] border border-white/[0.08] rounded-2xl p-4 sm:p-6 mb-6">
-            <h2 className="text-white/90 font-semibold mb-1">Manual Check-In / Check-Out</h2>
-            <p className="text-white/40 text-xs mb-4">
-              Create an attendance record for an employee and optionally set exact check-in / check-out
-              times — useful when an employee forgot to clock in/out or for backfilling a record.
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* ── Manual check-in / check-out ── */}
+        {showForm && admin && (
+          <Panel
+            title="Manual check-in / check-out"
+            description="Create a record for one employee and day, with exact times if needed. Use it when someone forgot to scan."
+            onClose={() => setShowForm(false)}
+          >
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <label className="text-white/50 text-xs mb-1.5 block">Employee *</label>
-                <select
-                  value={form.userId}
-                  onChange={e => setForm(p => ({ ...p, userId: e.target.value }))}
-                  className="w-full bg-white/[0.05] border border-white/[0.08] rounded-xl px-4 py-2.5 text-white/90 text-sm focus:outline-none focus:border-indigo-500/50 transition-colors"
-                >
-                  <option value="" className="bg-[#1a1d2e] text-white/40">Select an employee...</option>
+                <label className={LABEL}>Employee</label>
+                <select value={form.userId} onChange={e => setForm(p => ({ ...p, userId: e.target.value }))} className={INPUT}>
+                  <option value="" className="bg-[#171a22]">Select an employee</option>
                   {trackedEmployees.map(u => (
-                    <option key={u.id} value={u.id} className="bg-[#1a1d2e] text-white">
-                      {u.name} ({u.email})
+                    <option key={u.id} value={u.id} className="bg-[#171a22]">
+                      {u.name}{u.employeeCode ? ` (${u.employeeCode})` : ""}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="text-white/50 text-xs mb-1.5 block">Date *</label>
-                <input
-                  type="date" value={form.date}
-                  onChange={e => setForm(p => ({ ...p, date: e.target.value }))}
-                  className="w-full bg-white/[0.05] border border-white/[0.08] rounded-xl px-4 py-2.5 text-white/90 text-sm focus:outline-none focus:border-indigo-500/50 transition-colors"
-                />
+                <label className={LABEL}>Date</label>
+                <input type="date" value={form.date} onChange={e => setForm(p => ({ ...p, date: e.target.value }))} className={INPUT} />
               </div>
               <div>
-                <label className="text-white/50 text-xs mb-1.5 block">Status *</label>
-                <select
-                  value={form.status}
-                  onChange={e => setForm(p => ({ ...p, status: e.target.value }))}
-                  className="w-full bg-white/[0.05] border border-white/[0.08] rounded-xl px-4 py-2.5 text-white/90 text-sm focus:outline-none focus:border-indigo-500/50 transition-colors"
-                >
-                  <option value="PRESENT" className="bg-[#1a1d2e] text-white">Present</option>
-                  <option value="ABSENT" className="bg-[#1a1d2e] text-white">Absent</option>
-                  <option value="LATE" className="bg-[#1a1d2e] text-white">Late</option>
-                  <option value="ON_LEAVE" className="bg-[#1a1d2e] text-white">On Leave</option>
-                  <option value="UNPAID_LEAVE" className="bg-[#1a1d2e] text-white">Unpaid Leave</option>
+                <label className={LABEL}>Status</label>
+                <select value={form.status} onChange={e => setForm(p => ({ ...p, status: e.target.value }))} className={INPUT}>
+                  {["PRESENT", "LATE", "ABSENT", "ON_LEAVE", "UNPAID_LEAVE"].map(s => (
+                    <option key={s} value={s} className="bg-[#171a22]">{STATUS_LABEL[s]}</option>
+                  ))}
                 </select>
               </div>
               {form.status === "ON_LEAVE" && (
                 <div>
-                  <label className="text-white/50 text-xs mb-1.5 block">Leave Category (Deduct Balance) *</label>
-                  <select
-                    value={form.leaveType}
-                    onChange={e => setForm(p => ({ ...p, leaveType: e.target.value }))}
-                    className="w-full bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-2.5 text-amber-300 text-sm focus:outline-none focus:border-amber-500/50 transition-colors"
-                  >
-                    <option value="CASUAL" className="bg-[#1a1d2e] text-white">CASUAL (Deduct 1 day from Casual balance)</option>
-                    <option value="ANNUAL" className="bg-[#1a1d2e] text-white">ANNUAL (Deduct 1 day from Annual balance)</option>
-                    <option value="SICK" className="bg-[#1a1d2e] text-white">SICK (Deduct 1 day from Sick balance)</option>
-                    <option value="EIDULFITAR" className="bg-[#1a1d2e] text-white">EIDULFITAR (Deduct 1 day from Eidulfitar balance)</option>
-                    <option value="EIDULAZHA" className="bg-[#1a1d2e] text-white">EIDULAZHA (Deduct 1 day from Eidulazha balance)</option>
-                    <option value="UNPAID" className="bg-[#1a1d2e] text-white">UNPAID (No quota deduction)</option>
+                  <label className={LABEL}>Leave type</label>
+                  <select value={form.leaveType} onChange={e => setForm(p => ({ ...p, leaveType: e.target.value }))} className={INPUT}>
+                    {LEAVE_OPTIONS.map(o => <option key={o.value} value={o.value} className="bg-[#171a22]">{o.label}</option>)}
                   </select>
                 </div>
               )}
               <div>
-                <label className="text-white/50 text-xs mb-1.5 block">Check In Time (manual check-in)</label>
-                <input
-                  type="time" value={form.checkIn}
-                  onChange={e => setForm(p => ({ ...p, checkIn: e.target.value }))}
-                  className="w-full bg-white/[0.05] border border-white/[0.08] rounded-xl px-4 py-2.5 text-white/90 text-sm focus:outline-none focus:border-indigo-500/50 transition-colors"
-                />
+                <label className={LABEL}>Check-in time (optional)</label>
+                <input type="time" value={form.checkIn} onChange={e => setForm(p => ({ ...p, checkIn: e.target.value }))} className={INPUT} />
               </div>
               <div>
-                <label className="text-white/50 text-xs mb-1.5 block">Check Out Time (manual check-out)</label>
-                <input
-                  type="time" value={form.checkOut}
-                  onChange={e => setForm(p => ({ ...p, checkOut: e.target.value }))}
-                  className="w-full bg-white/[0.05] border border-white/[0.08] rounded-xl px-4 py-2.5 text-white/90 text-sm focus:outline-none focus:border-indigo-500/50 transition-colors"
-                />
+                <label className={LABEL}>Check-out time (optional)</label>
+                <input type="time" value={form.checkOut} onChange={e => setForm(p => ({ ...p, checkOut: e.target.value }))} className={INPUT} />
               </div>
             </div>
-            <div className="flex flex-col sm:flex-row gap-3 mt-4">
-              <button onClick={handleCreate} disabled={actionLoading}
-                className="px-6 py-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/25 text-sm font-medium hover:bg-indigo-500/30 transition-colors disabled:opacity-50 w-full sm:w-auto">
-                {actionLoading ? "Saving..." : "Save Record"}
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+              <button onClick={handleCreate} disabled={actionLoading} className={primaryButton}>
+                {actionLoading ? "Saving…" : "Save record"}
               </button>
-              <button onClick={() => setShowForm(false)}
-                className="px-6 py-2 rounded-xl bg-white/5 text-white/40 border border-white/10 text-sm font-medium hover:bg-white/10 transition-colors w-full sm:w-auto">
-                Cancel
-              </button>
+              <button onClick={() => setShowForm(false)} className={SECONDARY}>Cancel</button>
             </div>
-          </div>
+          </Panel>
         )}
 
-        {/* ── Filters ── */}
-        <div className="space-y-3 mb-6">
-          {/* Row 1: specific filters */}
-          <div className="flex flex-col sm:flex-row gap-3">
-            {/* Filter by ID */}
-            <div className="relative sm:w-36">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30 text-xs font-semibold pointer-events-none">ID</span>
-              <input
-                type="text" value={idSearch}
-                onChange={e => setIdSearch(e.target.value)}
-                placeholder="Employee ID"
-                className="w-full bg-[#13151e] border border-white/[0.08] rounded-xl pl-9 pr-4 py-2.5 text-white/90 text-sm placeholder:text-white/25 focus:outline-none focus:border-indigo-500/50 transition-colors"
-              />
-            </div>
-            {/* Filter by Name */}
-            <div className="relative flex-1">
-              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/30" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zm-4 7a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-              </svg>
-              <input
-                type="text" value={nameSearch}
-                onChange={e => setNameSearch(e.target.value)}
-                placeholder="Filter by employee name..."
-                className="w-full bg-[#13151e] border border-white/[0.08] rounded-xl pl-9 pr-4 py-2.5 text-white/90 text-sm placeholder:text-white/25 focus:outline-none focus:border-indigo-500/50 transition-colors"
-              />
-            </div>
-            {/* Start Date */}
-            <div className="relative sm:w-44">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30 text-[10px] font-bold uppercase tracking-wider pointer-events-none">Start</span>
-              <input
-                type="date" value={startDate}
-                onChange={e => setStartDate(e.target.value)}
-                className="w-full bg-[#13151e] border border-white/[0.08] rounded-xl pl-14 pr-3 py-2.5 text-white/90 text-sm focus:outline-none focus:border-indigo-500/50 transition-colors"
-              />
-            </div>
-            {/* End Date */}
-            <div className="relative sm:w-44">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30 text-[10px] font-bold uppercase tracking-wider pointer-events-none">End</span>
-              <input
-                type="date" value={endDate}
-                onChange={e => setEndDate(e.target.value)}
-                className="w-full bg-[#13151e] border border-white/[0.08] rounded-xl pl-12 pr-3 py-2.5 text-white/90 text-sm focus:outline-none focus:border-indigo-500/50 transition-colors"
-              />
-            </div>
-            {/* General search */}
-            <div className="relative flex-1">
-              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/30" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-              <input
-                type="text" value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search by date, status..."
-                className="w-full bg-[#13151e] border border-white/[0.08] rounded-xl pl-9 pr-4 py-2.5 text-white/90 text-sm placeholder:text-white/25 focus:outline-none focus:border-indigo-500/50 transition-colors"
-              />
-            </div>
-          </div>
-
-          {/* Row 2: status pill filters */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-white/30 text-xs font-medium uppercase tracking-wider">Status:</span>
-            {["ALL", "PRESENT", "LATE", "ABSENT", "ON_LEAVE"].map(s => (
-              <button
-                key={s}
-                onClick={() => setStatusFilter(s)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
-                  statusFilter === s
-                    ? s === "PRESENT" ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
-                    : s === "LATE"    ? "bg-amber-500/20 text-amber-400 border-amber-500/30"
-                    : s === "ABSENT"  ? "bg-rose-500/20 text-rose-400 border-rose-500/30"
-                    : s === "ON_LEAVE" ? "bg-blue-500/20 text-blue-400 border-blue-500/30"
-                    : "bg-indigo-500/20 text-indigo-400 border-indigo-500/30"
-                    : "bg-white/5 text-white/40 border-white/[0.08] hover:bg-white/10"
-                }`}
-              >
-                {s}
-              </button>
-            ))}
-            {/* clear filters */}
-            {(idSearch || nameSearch || search || statusFilter !== "ALL" || startDate || endDate) && (
-              <button
-                onClick={() => { setIdSearch(""); setNameSearch(""); setSearch(""); setStatusFilter("ALL"); setStartDate(""); setEndDate(""); }}
-                className="ml-auto text-xs text-white/30 hover:text-white/60 transition-colors underline underline-offset-2"
-              >
-                Clear all filters
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Table — horizontally scrollable on mobile */}
-        {loading ? (
-          <div className="text-center py-16 text-white/40">Loading...</div>
-        ) : filtered.length === 0 ? (
-          <div className="text-center py-16">
-            <div className="text-5xl mb-4">📋</div>
-            <p className="text-white/40">No attendance records found</p>
-          </div>
-        ) : (
-          <div className="bg-[#13151e] border border-white/[0.08] rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px]">
-                <thead>
-                  <tr className="border-b border-white/[0.06]">
-                    {["Employee", "Employee ID", "Date", "Status", "Check In", "Check Out", isAdminOrSuperAdmin() ? "Actions" : ""].map(h => (
-                      <th key={h} className="px-5 py-3.5 text-left text-xs font-medium text-white/30 uppercase tracking-wider whitespace-nowrap">
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.04]">
-                  {visibleRecords.map(record => {
-                    const emp = userMap.get(Number(record.userId));
-                    const initials = emp?.name
-                      ? emp.name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2)
-                      : String(record.userId).slice(0, 2);
-                    return (
-                      <tr key={record.id} className="hover:bg-white/[0.02] transition-colors">
-                        {/* Employee name + avatar */}
-                        <td className="px-5 py-4">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500/30 to-violet-500/20 text-indigo-300 flex items-center justify-center text-xs font-bold shrink-0">
-                              {initials}
-                            </div>
-                            <div>
-                              <p className="text-white/80 text-sm font-medium leading-tight">
-                                {emp?.name ?? "—"}
-                              </p>
-                              <p className="text-white/30 text-xs">{emp?.email ?? ""}</p>
-                            </div>
-                          </div>
-                        </td>
-                        {/* Employee ID */}
-                        <td className="px-5 py-4">
-                          {emp?.employeeCode
-                            ? <span className="text-white/50 text-sm font-mono whitespace-nowrap">{emp.employeeCode}</span>
-                            : <span className="text-white/30 text-xs whitespace-nowrap">Not added</span>}
-                        </td>
-                        {/* Date */}
-                        <td className="px-5 py-4 text-white/70 text-sm whitespace-nowrap">
-                          {formatDate(record.date)}
-                        </td>
-                        {/* Status */}
-                        <td className="px-5 py-4">
-                          <div className="flex items-center gap-2">
-                            <div className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[record.status] ?? "bg-gray-400"}`} />
-                            <span className={`px-2.5 py-1 rounded-lg border text-xs font-medium ${STATUS_COLORS[record.status] ?? "bg-gray-500/15 text-gray-400"}`}>
-                              {record.status}
-                            </span>
-                          </div>
-                        </td>
-                        {/* Check in */}
-                        <td className="px-5 py-4 text-white/60 text-sm font-mono whitespace-nowrap">
-                          {hasRealCheckIn(record.checkIn) ? formatTime(record.checkIn) : "—"}
-                        </td>
-                        {/* Check out */}
-                        <td className="px-5 py-4 text-white/60 text-sm font-mono whitespace-nowrap">
-                          {hasRealCheckOut(record.checkIn, record.checkOut) ? formatTime(record.checkOut) : "—"}
-                        </td>
-                        {/* Actions */}
-                        {isAdminOrSuperAdmin() && (
-                          <td className="px-5 py-4">
-                            <button
-                              onClick={() => setDeleteConfirmId(record.id)}
-                              className="p-1.5 rounded-lg bg-white/5 text-white/30 hover:text-rose-400 hover:bg-rose-500/10 border border-white/[0.06] transition-colors"
-                              title="Delete"
-                            >
-                              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                              </svg>
-                            </button>
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Footer */}
-            <div className="px-5 py-3 border-t border-white/[0.06] flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-xs text-white/35">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <span>
-                  Showing <span className="text-white/60">{visibleRecords.length}</span> of <span className="text-white/60">{filtered.length}</span> page rows · <span className="text-white/60">{records.length}</span> total · Page <span className="text-white/60">{page + 1}</span> of <span className="text-white/60">{totalPages}</span>
-                </span>
-                <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.04] sm:border-t-0 pt-2 sm:pt-0">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Present: {stats.present}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Late: {stats.late}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-400" /> Absent: {stats.absent}
-                  </span>
-                </div>
+        {/* ── Web check-in and remote access ── */}
+        {showAccessPanel && admin && (
+          <Panel
+            title="Web check-in access"
+            description="Remote access lets an employee open HRM outside the office Wi-Fi, for example when working from home. Web check-in lets them check in from the browser instead of the fingerprint device."
+            onClose={() => setShowAccessPanel(false)}
+          >
+            <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative sm:w-72">
+                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
+                <input value={permSearch} onChange={e => setPermSearch(e.target.value)} placeholder="Search employee" className={`${INPUT} pl-8`} />
               </div>
-
-              <div className="flex flex-wrap items-center gap-3 self-end sm:self-auto">
-                <label className="flex items-center gap-1.5">
-                  <span>Rows</span>
-                  <select
-                    value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
-                      setPage(0);
-                    }}
-                    className="rounded-lg border border-white/[0.08] bg-[#1a1d2e] px-2 py-1 text-xs text-white/90 focus:outline-none cursor-pointer"
-                  >
-                    {[10, 20, 50].map((n) => (
-                      <option key={n} value={n} className="bg-[#1a1d2e] text-white">
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={page <= 0}
-                    onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    className="px-3 py-1.5 rounded-lg border border-white/[0.1] text-white/70 font-medium hover:bg-white/[0.05] disabled:opacity-30 disabled:cursor-not-allowed"
-                  >
-                    Previous
-                  </button>
-                  <button
-                    type="button"
-                    disabled={page >= totalPages - 1}
-                    onClick={() => setPage((p) => p + 1)}
-                    className="px-3 py-1.5 rounded-lg border border-white/[0.1] text-white/70 font-medium hover:bg-white/[0.05] disabled:opacity-30 disabled:cursor-not-allowed"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
+              <p className="text-xs text-white/40">
+                {permissions.filter(u => u.outsideAccessAllowed).length} with remote access, {permissions.filter(u => u.webCheckInAllowed).length} with web check-in
+              </p>
             </div>
-          </div>
-        )}
-
-        {/* ── Access & Remote Permissions Panel ── */}
-        {showAccessPanel && isAdminOrSuperAdmin() && (
-          <div className="bg-[#13151e] border border-violet-500/20 rounded-2xl p-4 sm:p-6 mb-6">
-            <div className="flex items-center justify-between mb-1">
-              <h2 className="text-white/90 font-semibold">Access & Remote Permissions</h2>
-              <span className="text-xs text-white/30">
-                Remote: {permissions.filter(u => u.outsideAccessAllowed).length} allowed · Web: {permissions.filter(u => u.webCheckInAllowed).length} enabled
-              </span>
-            </div>
-            <p className="text-white/40 text-xs mb-4">
-              Toggle <span className="text-sky-400">Remote Access</span> to allow employees to access HRM outside Office Wi-Fi (e.g. Work from Home).
-              Toggle <span className="text-emerald-400">Web Check-In</span> to allow manual check-in on web.
-            </p>
 
             {permLoading ? (
-              <div className="space-y-2">
-                {[1,2,3].map(i => <div key={i} className="h-12 rounded-xl bg-white/[0.04] animate-pulse" />)}
-              </div>
-            ) : permissions.length === 0 ? (
-              <p className="text-white/30 text-sm">No employees found.</p>
+              <p className="py-6 text-center text-sm text-white/40">Loading employees…</p>
+            ) : visiblePermissions.length === 0 ? (
+              <p className="py-6 text-center text-sm text-white/40">No employees found.</p>
             ) : (
-              <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
-                {permissions.map(u => (
-                  <div
-                    key={u.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between px-3.5 py-3 rounded-xl bg-white/[0.02] border border-white/[0.04] hover:bg-white/[0.04] transition-colors gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {/* Avatar */}
-                      <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500/30 to-indigo-500/20 text-violet-300 flex items-center justify-center text-xs font-bold shrink-0">
-                        {u.name.split(" ").map((n: string) => n[0]).join("").toUpperCase().slice(0, 2)}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-white/80 text-sm font-medium truncate">{u.name}</p>
-                        <p className="text-white/30 text-xs truncate">{u.email}</p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-6 self-end sm:self-auto shrink-0">
-                      {/* Remote Access Toggle */}
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-white/40">Remote:</span>
-                        <button
-                          onClick={() => handleToggleOutsideAccess(u.id, u.outsideAccessAllowed)}
-                          disabled={permTogglingId === u.id}
-                          className="relative shrink-0 disabled:opacity-60 disabled:cursor-wait"
-                          title={u.outsideAccessAllowed ? "Click to restrict to Office Wi-Fi" : "Click to allow remote access"}
-                        >
-                          <span
-                            className={`flex items-center w-10 h-5.5 rounded-full border transition-all duration-200 ${
-                              u.outsideAccessAllowed
-                                ? "bg-sky-500/25 border-sky-500/40"
-                                : "bg-white/[0.05] border-white/[0.12]"
-                            }`}
-                          >
-                            <span
-                              className={`w-3.5 h-3.5 rounded-full shadow transition-all duration-200 mx-1 ${
-                                u.outsideAccessAllowed
-                                  ? "translate-x-4 bg-sky-400"
-                                  : "translate-x-0 bg-white/30"
-                              }`}
+              <div className="max-h-[420px] overflow-auto rounded-md border border-white/[0.08]">
+                <table className="w-full min-w-[560px] text-sm">
+                  <thead className="sticky top-0 bg-[#171a22]">
+                    <tr className="text-left text-xs text-white/40">
+                      <th className="px-4 py-2.5 font-medium">Employee</th>
+                      <th className="px-4 py-2.5 font-medium">Remote access</th>
+                      <th className="px-4 py-2.5 font-medium">Web check-in</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visiblePermissions.map(u => (
+                      <tr key={u.id} className="border-t border-white/[0.05]">
+                        <td className="px-4 py-2.5">
+                          <p className="text-white/85">{u.name}</p>
+                          <p className="text-xs text-white/35">{u.email}</p>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <Switch
+                              on={u.outsideAccessAllowed}
+                              tone="bg-sky-500"
+                              disabled={permTogglingId === u.id}
+                              title={u.outsideAccessAllowed ? "Limit to office Wi-Fi" : "Allow from anywhere"}
+                              onClick={() => handleToggleOutsideAccess(u.id, u.outsideAccessAllowed)}
                             />
-                          </span>
-                        </button>
-                        <span className={`text-[11px] font-medium w-14 ${u.outsideAccessAllowed ? "text-sky-400" : "text-amber-400/80"}`}>
-                          {u.outsideAccessAllowed ? "Any Net" : "Office Wi-Fi"}
-                        </span>
-                      </div>
-
-                      {/* Web Check-in Toggle */}
-                      <div className="flex items-center gap-2 border-l border-white/[0.06] pl-4">
-                        <span className="text-[11px] text-white/40">Web Check-in:</span>
-                        <button
-                          onClick={() => handleToggleAccess(u.id, u.webCheckInAllowed)}
-                          disabled={permTogglingId === u.id}
-                          className="relative shrink-0 disabled:opacity-60 disabled:cursor-wait"
-                          title={u.webCheckInAllowed ? "Click to disable web check-in" : "Click to enable web check-in"}
-                        >
-                          <span
-                            className={`flex items-center w-10 h-5.5 rounded-full border transition-all duration-200 ${
-                              u.webCheckInAllowed
-                                ? "bg-emerald-500/25 border-emerald-500/40"
-                                : "bg-white/[0.05] border-white/[0.12]"
-                            }`}
-                          >
-                            <span
-                              className={`w-3.5 h-3.5 rounded-full shadow transition-all duration-200 mx-1 ${
-                                u.webCheckInAllowed
-                                  ? "translate-x-4 bg-emerald-400"
-                                  : "translate-x-0 bg-white/30"
-                              }`}
+                            <span className="text-xs text-white/55">{u.outsideAccessAllowed ? "Anywhere" : "Office Wi-Fi only"}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <Switch
+                              on={u.webCheckInAllowed}
+                              tone="bg-emerald-500"
+                              disabled={permTogglingId === u.id}
+                              title={u.webCheckInAllowed ? "Turn off web check-in" : "Turn on web check-in"}
+                              onClick={() => handleToggleAccess(u.id, u.webCheckInAllowed)}
                             />
-                          </span>
-                        </button>
-                        <span className={`text-[11px] font-medium w-14 ${u.webCheckInAllowed ? "text-emerald-400" : "text-white/25"}`}>
-                          {u.webCheckInAllowed ? "Web ✓" : "Biometric"}
-                        </span>
-                      </div>
+                            <span className="text-xs text-white/55">{u.webCheckInAllowed ? "Web and fingerprint" : "Fingerprint only"}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+        )}
+
+        {/* ── Month summary ── */}
+        <section className="mb-6 rounded-lg border border-white/[0.08] bg-[#13151c]">
+          <div className="flex flex-col gap-3 border-b border-white/[0.06] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-[15px] font-semibold text-white/90">{monthTitle(month)}</h2>
+              <p className="mt-0.5 text-xs text-white/40">{monthlyStats.total} records this month</p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                type="month"
+                value={month}
+                onChange={e => e.target.value && setMonth(e.target.value)}
+                aria-label="Month"
+                className={`${INPUT} sm:w-44 [color-scheme:dark]`}
+              />
+              {admin && (
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  disabled={loading || exporting || monthlyRecords.length === 0}
+                  className={toolbarButton}
+                >
+                  <Download size={15} />
+                  {exporting ? "Exporting…" : "Export CSV"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* figures */}
+          <div className="grid grid-cols-2 gap-px bg-white/[0.06] sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              { label: "Attendance rate", value: `${monthlyStats.rate}%`, tone: "text-white/90" },
+              { label: "Present", value: monthlyStats.present, tone: "text-emerald-300" },
+              { label: "Late", value: monthlyStats.late, tone: "text-amber-300" },
+              { label: "Absent", value: monthlyStats.absent, tone: "text-rose-300" },
+              { label: "On leave", value: monthlyStats.leave, tone: "text-sky-300" },
+              { label: "This week", value: `${weekStats.attended} of ${weekStats.total}`, tone: "text-white/90", hint: "attended" },
+            ].map(s => (
+              <div key={s.label} className="bg-[#13151c] px-5 py-4">
+                <p className="text-xs text-white/45">{s.label}</p>
+                <p className={`mt-1 text-xl font-semibold tabular-nums ${s.tone}`}>
+                  {s.value}
+                  {s.hint && <span className="ml-1.5 text-xs font-normal text-white/35">{s.hint}</span>}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {/* weeks */}
+          {weekBuckets.length > 0 && (
+            <div className="border-t border-white/[0.06] px-5 py-4">
+              <p className="mb-3 text-xs font-medium text-white/50">By week</p>
+              <div className="space-y-2.5">
+                {weekBuckets.map(b => (
+                  <div key={b.label} className="grid grid-cols-[88px_1fr_auto] items-center gap-4 text-[13px] sm:grid-cols-[150px_1fr_220px]">
+                    <div>
+                      <span className="text-white/80">{b.label}</span>
+                      <span className="ml-2 hidden text-xs text-white/35 sm:inline">{b.dateRange}</span>
                     </div>
+                    <div className="h-2 overflow-hidden rounded-sm bg-white/[0.06]">
+                      <div className="h-full bg-emerald-500/70" style={{ width: `${b.pct}%` }} />
+                    </div>
+                    {b.total === 0 ? (
+                      <span className="text-right text-xs text-white/30">No records yet</span>
+                    ) : (
+                      <div className="flex justify-end gap-4 tabular-nums">
+                        <span className="hidden text-white/55 sm:inline">{b.attended} attended</span>
+                        <span className={`hidden sm:inline ${b.absent ? "text-rose-300/80" : "text-white/35"}`}>{b.absent} absent</span>
+                        <span className="w-10 text-right font-medium text-white/85">{b.pct}%</span>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
-            )}
+            </div>
+          )}
+        </section>
+
+        {/* ── Records ── */}
+        <section className="rounded-lg border border-white/[0.08] bg-[#13151c]">
+          <div className="border-b border-white/[0.06] px-5 pt-4">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+              <h2 className="text-[15px] font-semibold text-white/90">Records</h2>
+              <p className="text-xs text-white/40">
+                {formatShortDate(startDate || rangeStart)} to {formatShortDate(endDate || rangeEnd)}, newest first
+              </p>
+            </div>
+
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1">
+                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
+                <input
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  placeholder="Search name, employee ID or email"
+                  className={`${INPUT} pl-8`}
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-white/45">
+                From
+                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className={`${INPUT} sm:w-40 [color-scheme:dark]`} />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-white/45">
+                To
+                <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className={`${INPUT} sm:w-40 [color-scheme:dark]`} />
+              </label>
+            </div>
+
+            <div className="mt-3 flex items-end justify-between gap-4">
+              <div className="-mb-px flex gap-5 overflow-x-auto">
+                {STATUS_TABS.map(t => {
+                  const active = statusFilter === t.key;
+                  return (
+                    <button
+                      key={t.key}
+                      onClick={() => setStatusFilter(t.key)}
+                      className={`whitespace-nowrap border-b-2 pb-2.5 text-[13px] transition-colors ${
+                        active ? "border-[#FC0175] text-white" : "border-transparent text-white/45 hover:text-white/75"
+                      }`}
+                    >
+                      {t.label}
+                      <span className={`ml-1.5 tabular-nums ${active ? "text-white/60" : "text-white/30"}`}>{tabCounts[t.key] ?? 0}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {hasFilters && (
+                <button onClick={clearFilters} className="mb-2.5 shrink-0 text-xs text-white/40 underline underline-offset-2 hover:text-white/70">
+                  Clear filters
+                </button>
+              )}
+            </div>
           </div>
-        )}
+
+          {loading ? (
+            <p className="py-16 text-center text-sm text-white/40">Loading records…</p>
+          ) : filtered.length === 0 ? (
+            <div className="py-16 text-center">
+              <p className="text-sm text-white/55">No records match these filters.</p>
+              {hasFilters && (
+                <button onClick={clearFilters} className="mt-2 text-xs text-white/40 underline underline-offset-2 hover:text-white/70">
+                  Clear filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-sm">
+                  <thead>
+                    <tr className="border-b border-white/[0.06] text-left text-xs text-white/40">
+                      <th className="px-5 py-2.5 font-medium">Employee</th>
+                      <th className="px-5 py-2.5 font-medium">Employee ID</th>
+                      <th className="px-5 py-2.5 font-medium">Date</th>
+                      <th className="px-5 py-2.5 font-medium">Status</th>
+                      <th className="px-5 py-2.5 font-medium">Check in</th>
+                      <th className="px-5 py-2.5 font-medium">Check out</th>
+                      {admin && <th className="w-12 px-5 py-2.5"><span className="sr-only">Actions</span></th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRecords.map(record => {
+                      const emp = userMap.get(Number(record.userId));
+                      const checkIn = hasRealCheckIn(record.checkIn) ? formatTime(record.checkIn) : "";
+                      const checkOut = hasRealCheckOut(record.checkIn, record.checkOut) ? formatTime(record.checkOut) : "";
+                      return (
+                        <tr key={record.id} className="group border-b border-white/[0.04] last:border-b-0 hover:bg-white/[0.02]">
+                          <td className="px-5 py-3">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-[11px] font-semibold text-white/65">
+                                {emp?.name ? initialsOf(emp.name) : "?"}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="truncate text-white/85">{emp?.name ?? "Unknown employee"}</p>
+                                <p className="truncate text-xs text-white/35">{emp?.email ?? ""}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3">
+                            {emp?.employeeCode
+                              ? <span className="font-mono text-[13px] text-white/60">{emp.employeeCode}</span>
+                              : <span className="text-xs text-white/30">Not added</span>}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 text-white/70">{formatDate(record.date)}</td>
+                          <td className="px-5 py-3">
+                            <span className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${STATUS_BADGE[record.status] ?? "bg-white/[0.06] text-white/60"}`}>
+                              {STATUS_LABEL[record.status] ?? record.status}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 tabular-nums">
+                            {checkIn ? <span className="text-white/75">{checkIn}</span> : <span className="text-xs text-white/25">Not recorded</span>}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 tabular-nums">
+                            {checkOut ? <span className="text-white/75">{checkOut}</span> : <span className="text-xs text-white/25">Not recorded</span>}
+                          </td>
+                          {admin && (
+                            <td className="px-5 py-3 text-right">
+                              <button
+                                onClick={() => setDeleteConfirmId(record.id)}
+                                title="Delete record"
+                                className="rounded p-1.5 text-white/25 transition-colors hover:bg-rose-500/10 hover:text-rose-300 group-hover:text-white/50"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-col gap-3 border-t border-white/[0.06] px-5 py-3 text-xs text-white/45 sm:flex-row sm:items-center sm:justify-between">
+                <span className="tabular-nums">
+                  Showing {firstRow} to {lastRow} of {filtered.length}
+                </span>
+                <div className="flex items-center gap-4">
+                  <label className="flex items-center gap-2">
+                    Rows per page
+                    <select
+                      value={pageSize}
+                      onChange={e => { setPageSize(Number(e.target.value)); setPage(0); }}
+                      className="h-7 rounded border border-white/10 bg-[#171a22] px-1.5 text-xs text-white/85 focus:outline-none"
+                    >
+                      {[10, 20, 50].map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </label>
+                  <span className="tabular-nums">Page {page + 1} of {totalPages}</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={page <= 0}
+                      onClick={() => setPage(p => Math.max(0, p - 1))}
+                      className="h-7 rounded border border-white/10 px-2.5 text-white/70 hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page >= totalPages - 1}
+                      onClick={() => setPage(p => p + 1)}
+                      className="h-7 rounded border border-white/10 px-2.5 text-white/70 hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
 
       </div>
     </div>
   );
 }
-

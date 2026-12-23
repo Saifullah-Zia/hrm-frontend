@@ -1,4 +1,5 @@
 "use client";
+import { toolbarButton } from "@/lib/buttonStyles";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import apiClient from "@/lib/apiClient";
@@ -234,9 +235,9 @@ export default function DailySummaryButton() {
       <button
         onClick={() => setOpen(true)}
         title="Yesterday's attendance: absent, late, forgot to check out"
-        className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white/[0.06] text-white/70 border border-white/[0.08] text-sm font-medium hover:bg-white/[0.10] hover:text-white transition-colors w-full sm:w-auto"
+        className={toolbarButton}
       >
-        <BarChart3 size={16} />
+        <BarChart3 size={15} />
         Daily summary
       </button>
 

@@ -19,7 +19,7 @@ function offsetText(minutes: number): string {
   const abs = Math.abs(minutes);
   const h = Math.floor(abs / 60);
   const m = abs % 60;
-  const amount = h > 0 ? `${h} ${h === 1 ? "hour" : "hours"} ${m} ${m === 1 ? "minute" : "minutes"}` : `${m} minutes`;
+  const amount = h > 0 ? `${h} h ${m} min` : `${m} min`;
   return `${amount} ${minutes < 0 ? "behind" : "ahead"}`;
 }
 
@@ -33,16 +33,17 @@ function ago(iso: string | null): string {
   return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-const STYLES = {
-  ONLINE: { dot: "bg-emerald-400", ring: "border-emerald-500/25 bg-emerald-500/[0.07] text-emerald-200" },
-  WAITING: { dot: "bg-amber-400", ring: "border-amber-500/25 bg-amber-500/[0.07] text-amber-200" },
-  OFFLINE: { dot: "bg-red-400 animate-pulse", ring: "border-red-500/40 bg-red-500/10 text-red-200" },
-  NEVER: { dot: "bg-white/30", ring: "border-white/10 bg-white/[0.03] text-white/50" },
+const STATE = {
+  ONLINE: { dot: "bg-emerald-400", label: "Fingerprint device online", text: "text-white/80" },
+  WAITING: { dot: "bg-amber-400", label: "Device connected, no scans yet today", text: "text-white/80" },
+  OFFLINE: { dot: "bg-red-400", label: "Fingerprint device not sending", text: "text-red-300" },
+  NEVER: { dot: "bg-white/30", label: "Fingerprint device not connected yet", text: "text-white/50" },
 } as const;
 
-/** Shows whether the fingerprint device is reaching HRM. Refreshes every 2 minutes. */
+/** One-line status bar for the fingerprint device. Refreshes every 2 minutes. */
 export default function DeviceStatusBadge() {
   const [status, setStatus] = useState<DeviceStatus | null>(null);
+  const [showSteps, setShowSteps] = useState(false);
 
   const load = useCallback(() => {
     apiClient
@@ -57,44 +58,65 @@ export default function DeviceStatusBadge() {
   useVisibleInterval(load, 120_000);
 
   if (!status) return null;
-  const style = STYLES[status.state] ?? STYLES.NEVER;
-
-  let text: string;
-  if (status.state === "OFFLINE") {
-    text = `Fingerprint device not sending. Last contact ${ago(status.lastContactAt)}. Check its power and internet.`;
-  } else if (status.state === "WAITING") {
-    text = `Fingerprint device: no scans yet today · last contact ${ago(status.lastContactAt)}`;
-  } else if (status.state === "NEVER") {
-    text = "Fingerprint device: no contact recorded yet";
-  } else {
-    text = `Fingerprint device online · last scan ${ago(status.lastScanAt ?? status.lastContactAt)}`;
-  }
+  const s = STATE[status.state] ?? STATE.NEVER;
 
   const offset = status.clockOffsetMinutes;
   const clockWrong = offset !== null && offset !== undefined && Math.abs(offset) > 10;
 
+  const lastText =
+    status.state === "ONLINE"
+      ? `Last scan ${ago(status.lastScanAt ?? status.lastContactAt)}`
+      : `Last contact ${ago(status.lastContactAt)}`;
+
   return (
-    <div className="flex flex-col items-start gap-2">
-    <div
-      role="status"
-      title="HR is alerted automatically if the device sends nothing during the check-in window on a working day."
-      className={`mt-3 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium ${style.ring}`}
-    >
-      <span className={`h-2 w-2 shrink-0 rounded-full ${style.dot}`} aria-hidden="true" />
-      {text}
-    </div>
-    {clockWrong && (
+    <div className="mb-6">
       <div
-        role="alert"
-        className="inline-flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100 max-w-xl"
+        role="status"
+        title="HR is alerted automatically if the device sends nothing during the check-in window on a working day."
+        className="flex flex-col overflow-hidden rounded-md border border-white/[0.08] text-[13px] sm:flex-row"
       >
-        <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
-        <span>
-          The fingerprint device clock is {offsetText(offset)}. HRM records every scan with its own Pakistan time, so
-          attendance stays correct. Please set the device clock (System, Time: UTC+05:00 with time sync on).
-        </span>
+        <div className={`flex items-center gap-2 px-3.5 py-2 ${s.text}`}>
+          <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${s.dot}`} aria-hidden="true" />
+          {s.label}
+        </div>
+        <div className="flex items-center border-t border-white/[0.08] px-3.5 py-2 text-white/45 sm:border-l sm:border-t-0">
+          {lastText}
+        </div>
+        {status.state === "OFFLINE" && (
+          <div className="flex flex-1 items-center border-t border-l-[3px] border-t-white/[0.08] border-l-red-400 bg-red-500/[0.06] px-3.5 py-2 text-red-200 sm:border-t-0">
+            Check the device power and internet connection.
+          </div>
+        )}
+        {clockWrong && status.state !== "OFFLINE" && (
+          <div className="flex flex-1 flex-wrap items-center gap-x-2 gap-y-1 border-t border-l-[3px] border-t-white/[0.08] border-l-amber-400 bg-amber-500/[0.05] px-3.5 py-2 text-amber-100/90 sm:border-t-0">
+            <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
+            <span>
+              Device clock is {offsetText(offset)}. Attendance is still correct (HRM uses its own time).
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowSteps((v) => !v)}
+              className="text-[#ff7ab8] underline decoration-[#ff7ab8]/40 underline-offset-2 hover:decoration-[#ff7ab8]"
+            >
+              {showSteps ? "Hide steps" : "How to fix"}
+            </button>
+          </div>
+        )}
       </div>
-    )}
+
+      {clockWrong && showSteps && (
+        <div className="mt-2 rounded-md border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-[13px] text-white/70">
+          <p>
+            HRM saves every scan with its own Pakistan time, so nothing needs to be corrected in HRM. To set the
+            device clock itself:
+          </p>
+          <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-white/55">
+            <li>On the fingerprint device, open System, then Time.</li>
+            <li>Set the time zone to UTC+05:00.</li>
+            <li>Turn on time sync and save.</li>
+          </ol>
+        </div>
+      )}
     </div>
   );
 }

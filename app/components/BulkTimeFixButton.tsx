@@ -1,4 +1,5 @@
 "use client";
+import { toolbarButton } from "@/lib/buttonStyles";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import apiClient from "@/lib/apiClient";
@@ -192,9 +193,9 @@ export default function BulkTimeFixButton({ onDone }: { onDone?: () => void }) {
           setOpen(true);
         }}
         title="Correct wrong check-in times for a whole day at once"
-        className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white/[0.06] text-white/70 border border-white/[0.08] text-sm font-medium hover:bg-white/[0.10] hover:text-white transition-colors w-full sm:w-auto"
+        className={toolbarButton}
       >
-        <Clock3 size={16} />
+        <Clock3 size={15} />
         Fix times
       </button>
 
