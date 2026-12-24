@@ -10,6 +10,18 @@ import { openPayslipPrintView } from "@/lib/payslipExport";
 import { exportPayrollCsv } from "@/lib/payrollCsvExport";
 import { missingEmployeeIdNote } from "@/lib/employeeId";
 
+/** Punctuality bonus state of one payroll, from what the backend worked out. */
+function bonusState(p: PayrollDTO): { kind: "got" | "lost" | "off" | "old"; reason?: string } {
+  if (p.punctualityBonus == null) return { kind: "old" };
+  if ((p.punctualityBonus ?? 0) > 0) return { kind: "got" };
+  const note = p.punctualityNote ?? "";
+  if (note.startsWith("Not eligible")) {
+    const reason = note.replace(/^Not eligible:\s*/, "");
+    return { kind: "lost", reason: reason.charAt(0).toUpperCase() + reason.slice(1) };
+  }
+  return { kind: "off" };
+}
+
 export default function PayrollReviewPage() {
   const { user } = useAuth();
   const [periods, setPeriods] = useState<PayrollPeriodDTO[]>([]);
@@ -22,6 +34,7 @@ export default function PayrollReviewPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [showPayslipModal, setShowPayslipModal] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [bonusLostOnly, setBonusLostOnly] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -228,9 +241,16 @@ export default function PayrollReviewPage() {
   };
 
   const filteredPayrolls = payrolls.filter((p) => {
+    if (bonusLostOnly && bonusState(p).kind !== "lost") return false;
     if (statusFilter === "ALL") return true;
     return (p.status || "DRAFT").toUpperCase() === statusFilter.toUpperCase();
   });
+
+  const bonusGot = payrolls.filter((p) => bonusState(p).kind === "got");
+  const bonusLost = payrolls.filter((p) => bonusState(p).kind === "lost").length;
+  const bonusOld = payrolls.filter((p) => bonusState(p).kind === "old").length;
+  const bonusTotal = bonusGot.reduce((acc, p) => acc + (p.punctualityBonus || 0), 0);
+  const bonusInUse = bonusGot.length + bonusLost > 0;
 
   const draftCount = payrolls.filter((p) => (p.status || "DRAFT").toUpperCase() === "DRAFT").length;
   const approvedCount = payrolls.filter((p) => p.status === "APPROVED").length;
@@ -406,6 +426,32 @@ export default function PayrollReviewPage() {
                   </button>
                 </div>
 
+                {(bonusInUse || bonusOld > 0) && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.06] px-4 py-2.5 text-[13px]">
+                    <p className="text-white/60">
+                      <span className="text-white/85 font-medium">Punctuality bonus:</span>{" "}
+                      <span className="text-emerald-300">{bonusGot.length} get it</span>
+                      {bonusTotal > 0 && <span className="text-white/40"> (Rs. {bonusTotal.toLocaleString()})</span>}
+                      <span className="text-white/30">, </span>
+                      <span className={bonusLost ? "text-rose-300" : "text-white/50"}>{bonusLost} lost it</span>
+                      {bonusOld > 0 && (
+                        <span className="text-amber-300/80">, {bonusOld} not checked yet (use Recalculate drafts on Payroll Generation)</span>
+                      )}
+                    </p>
+                    {bonusLost > 0 && (
+                      <label className="flex items-center gap-2 text-xs text-white/60 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={bonusLostOnly}
+                          onChange={(e) => { setBonusLostOnly(e.target.checked); setSelectedIds([]); }}
+                          className="h-3.5 w-3.5 accent-rose-500"
+                        />
+                        Show only who lost it
+                      </label>
+                    )}
+                  </div>
+                )}
+
                 {/* Floating Bulk Action Bar for Selected Rows */}
                 {selectedIds.length > 0 && (
                   <div className="w-full flex flex-wrap items-center justify-between gap-3 bg-[#181b28] border border-indigo-500/30 p-3 rounded-2xl shadow-2xl animate-fade-in">
@@ -455,7 +501,7 @@ export default function PayrollReviewPage() {
                 {/* Payroll Table */}
                 {filteredPayrolls.length > 0 ? (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm min-w-[780px]">
+                    <table className="w-full text-sm min-w-[900px]">
                       <thead>
                         <tr className="border-b border-white/[0.06]">
                           <th className="px-3 py-3 text-center w-10">
@@ -466,7 +512,7 @@ export default function PayrollReviewPage() {
                               className="rounded border-white/20 bg-white/5 text-indigo-600 cursor-pointer"
                             />
                           </th>
-                          {["Employee", "Basic Salary", "Bonus", "Deductions", "Net Salary", "Status", "Actions"].map((h) => (
+                          {["Employee", "Basic Salary", "Bonus", "Punctuality", "Deductions", "Net Salary", "Status", "Actions"].map((h) => (
                             <th key={h} className={`px-4 py-3 text-white/30 uppercase text-[11px] font-medium ${h === "Actions" ? "text-right" : "text-left"}`}>
                               {h}
                             </th>
@@ -502,6 +548,20 @@ export default function PayrollReviewPage() {
                               </td>
                               <td className="px-4 py-4 font-medium text-emerald-400">
                                 + Rs. {(payroll.totalBonuses || payroll.bonuses || 0).toLocaleString()}
+                              </td>
+                              <td className="px-4 py-4 max-w-[220px]">
+                                {(() => {
+                                  const b = bonusState(payroll);
+                                  if (b.kind === "got") return <span className="font-medium text-emerald-400">+ Rs. {(payroll.punctualityBonus || 0).toLocaleString()}</span>;
+                                  if (b.kind === "lost") return (
+                                    <div title={b.reason}>
+                                      <span className="inline-block rounded px-1.5 py-0.5 text-[11px] font-medium bg-rose-500/10 text-rose-300">Lost</span>
+                                      <p className="mt-1 text-[11px] leading-snug text-white/45 line-clamp-2">{b.reason}</p>
+                                    </div>
+                                  );
+                                  if (b.kind === "old") return <span className="text-[11px] text-amber-300/70" title="Made before the bonus existed. Use Recalculate drafts on Payroll Generation.">Not checked</span>;
+                                  return <span className="text-[11px] text-white/30">Off</span>;
+                                })()}
                               </td>
                               <td className="px-4 py-4 text-rose-400">
                                 - Rs. {(payroll.totalDeductions || payroll.deductions || 0).toLocaleString()}

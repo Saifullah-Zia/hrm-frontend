@@ -115,6 +115,8 @@ export interface PayrollPolicyDTO {
   punctualityBonusAmount?: number | null;
   /** A check-in later than this many minutes after shift start cancels the bonus */
   bonusLateLimitMinutes?: number | null;
+  /** Lates after the grace period allowed per month before the bonus is lost (null = 1). */
+  bonusAllowedLates?: number | null;
   isActive: boolean;
   description?: string;
   createdAt?: string;

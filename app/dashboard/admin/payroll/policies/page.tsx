@@ -18,6 +18,7 @@ export default function PayrollPoliciesPage() {
 
   const [bonusAmount, setBonusAmount] = useState<number>(0);
   const [bonusLateLimit, setBonusLateLimit] = useState<number>(30);
+  const [bonusAllowedLates, setBonusAllowedLates] = useState<number>(1);
   const [unpaidLeavePct, setUnpaidLeavePct] = useState<number>(100);
   const [absentPct, setAbsentPct] = useState<number>(100);
   const [taxEnabled, setTaxEnabled] = useState<boolean>(true);
@@ -75,6 +76,7 @@ export default function PayrollPoliciesPage() {
   const resetForm = () => {
     setBonusAmount(0);
     setBonusLateLimit(30);
+    setBonusAllowedLates(1);
     setUnpaidLeavePct(100);
     setAbsentPct(100);
     setTaxEnabled(true);
@@ -91,6 +93,7 @@ export default function PayrollPoliciesPage() {
     void lates;
     setBonusAmount(policy.punctualityBonusAmount ?? 0);
     setBonusLateLimit(policy.bonusLateLimitMinutes ?? 30);
+    setBonusAllowedLates(policy.bonusAllowedLates ?? 1);
     setUnpaidLeavePct(unpaid.deductionPercentage ?? 100);
     setAbsentPct(absent.deductionPercentage ?? 100);
     setTaxEnabled(tax.enabled !== false);
@@ -105,6 +108,7 @@ export default function PayrollPoliciesPage() {
     lateDeductionRule: (showEditModal && editingPolicy?.lateDeductionRule) || JSON.stringify({ freeLates: 3, deductionPerLate: 100 }),
     punctualityBonusAmount: Number(bonusAmount),
     bonusLateLimitMinutes: Number(bonusLateLimit),
+    bonusAllowedLates: Number(bonusAllowedLates),
     unpaidLeaveDeductionRule: JSON.stringify({ deductionPercentage: Number(unpaidLeavePct) }),
     absentDeductionRule: JSON.stringify({ deductionPercentage: Number(absentPct) }),
     incomeTaxRule: JSON.stringify({
@@ -207,7 +211,7 @@ export default function PayrollPoliciesPage() {
                 <p className="text-sm font-bold text-white/90">Per minute after grace</p>
                 <p className="text-xs text-white/50 mt-1">
                   {activePolicy?.punctualityBonusAmount
-                    ? `Bonus Rs. ${activePolicy.punctualityBonusAmount.toLocaleString()} (limit ${activePolicy.bonusLateLimitMinutes ?? 30} min)`
+                    ? `Bonus Rs. ${activePolicy.punctualityBonusAmount.toLocaleString()} (${activePolicy.bonusAllowedLates ?? 1} late${(activePolicy.bonusAllowedLates ?? 1) === 1 ? "" : "s"} allowed, limit ${activePolicy.bonusLateLimitMinutes ?? 30} min)`
                     : "Punctuality bonus off"}
                 </p>
               </div>
@@ -344,7 +348,7 @@ export default function PayrollPoliciesPage() {
 
               <div className="border-t border-white/[0.06] pt-4">
                 <h3 className="text-[11px] font-bold text-white/40 uppercase tracking-widest mb-3">🏆 Punctuality Bonus (monthly)</h3>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs text-white/50 mb-1">Bonus Amount (Rs.)</label>
                     <input type="number" min="0" value={bonusAmount} onChange={(e) => setBonusAmount(Number(e.target.value))} className={inputClass} required />
@@ -353,11 +357,16 @@ export default function PayrollPoliciesPage() {
                   <div>
                     <label className="block text-xs text-white/50 mb-1">Late Limit (minutes after start)</label>
                     <input type="number" min="0" max="600" value={bonusLateLimit} onChange={(e) => setBonusLateLimit(Number(e.target.value))} className={inputClass} required />
-                    <p className="text-[10px] text-white/30 mt-1">30 = a check-in after 6:30 PM loses it</p>
+                    <p className="text-[10px] text-white/30 mt-1">30 = a check-in after 6:30 PM loses it at once</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-white/50 mb-1">Lates Allowed (per month)</label>
+                    <input type="number" min="0" max="31" value={bonusAllowedLates} onChange={(e) => setBonusAllowedLates(Number(e.target.value))} className={inputClass} required />
+                    <p className="text-[10px] text-white/30 mt-1">1 = the 2nd late after grace loses it</p>
                   </div>
                 </div>
                 <p className="text-[11px] text-white/40 mt-2">
-                  Paid when the month has no absent day, no leave of any kind, and no check-in later than the limit.
+                  Paid when the month has no absent day, no leave of any kind, no more lates after the grace period than allowed, and no check-in later than the limit.
                 </p>
               </div>
 
